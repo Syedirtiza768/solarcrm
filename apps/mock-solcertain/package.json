@@ -1,0 +1,12 @@
+{
+  "name": "mock-solcertain",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DEVELOPMENT-ONLY mock of the Solcertain RevShare events endpoint. Responses are labelled environment=mock and are never partner confirmations.",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js"
+  }
+}

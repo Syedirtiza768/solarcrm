@@ -1,0 +1,14 @@
+node_modules
+dist
+.next
+coverage
+*.log
+.env
+.env.local
+apps/*/.env
+playwright-report
+test-results
+.turbo
+*.tsbuildinfo
+storage/
+apps/api/storage/

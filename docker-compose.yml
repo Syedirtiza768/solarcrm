@@ -1,0 +1,71 @@
+name: solaros
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: solaros
+      POSTGRES_PASSWORD: solaros
+      POSTGRES_DB: solaros
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U solaros"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  mock-solcertain:
+    profiles: ["mock"]
+    build: { context: ., dockerfile: apps/mock-solcertain/Dockerfile }
+    ports: ["4100:4100"]
+
+  api:
+    profiles: ["app"]
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://solaros:solaros@postgres:5432/solaros
+      REDIS_URL: redis://redis:6379
+      SOLCERTAIN_MOCK_URL: http://mock-solcertain:4100/v1/partner/revshare/events
+      RUN_WORKER_IN_API: "false"
+    ports: ["4000:4000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    profiles: ["app"]
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: ["node", "dist/worker.js"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://solaros:solaros@postgres:5432/solaros
+      REDIS_URL: redis://redis:6379
+      SOLCERTAIN_MOCK_URL: http://mock-solcertain:4100/v1/partner/revshare/events
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  web:
+    profiles: ["app"]
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    environment:
+      API_INTERNAL_URL: http://api:4000
+    ports: ["3000:3000"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
+  redisdata:
