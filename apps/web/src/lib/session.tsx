@@ -33,10 +33,21 @@ export function useCan() {
 }
 
 export function SessionProvider({ children, fallback }: { children: ReactNode; fallback: ReactNode }) {
-  const { data } = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/auth/me'), staleTime: 60_000 });
+  const { data, error, refetch, isFetching } = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/auth/me'), staleTime: 60_000 });
   useEffect(() => {
     if (data) setDisplayTimezone(data.timezone || data.organization.timezone);
   }, [data]);
+  if (!data && error && !isFetching)
+    return (
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
+        <div className="text-base font-semibold">SolarOS couldn’t load your account</div>
+        <div className="max-w-sm text-sm text-ink-3">{(error as Error).message || 'The server did not respond.'} Check your connection and try again.</div>
+        <div className="flex gap-2">
+          <button onClick={() => void refetch()} className="h-8 rounded-md bg-ink px-3 text-sm font-medium text-white">Retry</button>
+          <a href="/login" className="flex h-8 items-center rounded-md border border-line px-3 text-sm">Sign in again</a>
+        </div>
+      </div>
+    );
   if (!data) return <>{fallback}</>;
   const perms = new Set(data.permissions);
   return <SessionContext.Provider value={{ me: data, can: (p) => perms.has(p) }}>{children}</SessionContext.Provider>;

@@ -38,6 +38,8 @@ export function qs(query?: Record<string, unknown>) {
   return s ? `?${s}` : '';
 }
 
+const NO_REFRESH = ['/auth/login', '/auth/mfa', '/auth/refresh', '/auth/logout'];
+
 export async function api<T = any>(path: string, opts: Opts = {}, retried = false): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined ? 'POST' : 'GET');
   const isForm = typeof FormData !== 'undefined' && opts.body instanceof FormData;
@@ -51,9 +53,14 @@ export async function api<T = any>(path: string, opts: Opts = {}, retried = fals
     },
     body: opts.body === undefined ? undefined : isForm ? (opts.body as FormData) : JSON.stringify(opts.body),
   });
-  if (res.status === 401 && !retried && !path.startsWith('/auth/')) {
-    if (await refresh()) return api<T>(path, opts, true);
-    if (typeof window !== 'undefined' && !location.pathname.startsWith('/login')) location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+  // Expired access token: refresh once and retry. Only the auth calls that *establish* a session are
+  // excluded (refreshing on them would loop); /auth/me must refresh, it is the first call on every page.
+  if (res.status === 401 && !NO_REFRESH.some((p) => path.startsWith(p))) {
+    if (!retried && (await refresh())) return api<T>(path, opts, true);
+    if (typeof window !== 'undefined' && !location.pathname.startsWith('/login')) {
+      location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+      return new Promise<T>(() => undefined); // navigation in progress; keep callers from flashing an error
+    }
   }
   if (!res.ok) {
     let body: any = null;
