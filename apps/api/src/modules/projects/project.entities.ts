@@ -36,6 +36,8 @@ export class SolarProject extends TenantEntity {
   @Column({ type: 'timestamptz', nullable: true }) installScheduledAt: Date | null;
   @Column({ type: 'timestamptz', nullable: true }) installedAt: Date | null;
   @Column('uuid', { nullable: true }) installationConfirmedById: string | null;
+  /** As-built DC watts confirmed at installation (may differ from the contracted size). Drives per-installed-watt RevShare. */
+  @Column('int', { nullable: true }) installedSystemWatts: number | null;
   @Column({ type: 'timestamptz', nullable: true }) ptoAt: Date | null;
   @Column({ type: 'timestamptz', nullable: true }) completedAt: Date | null;
   @Column({ type: 'timestamptz', nullable: true }) cancelledAt: Date | null;

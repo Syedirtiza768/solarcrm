@@ -131,7 +131,7 @@ export class IntegrationFieldMapping extends TenantEntity {
   /** dot path in the source document */
   @Column() sourcePath: string;
   @Column() targetField: string;
-  @Column({ type: 'varchar', default: 'none' }) transform: 'none' | 'trim' | 'lower' | 'upper' | 'digits' | 'zip5' | 'phone' | 'number' | 'iso_date' | 'kw_to_w';
+  @Column({ type: 'varchar', default: 'none' }) transform: 'none' | 'trim' | 'lower' | 'upper' | 'digits' | 'zip5' | 'phone' | 'number' | 'iso_date' | 'kw_to_w' | 'homeowner' | 'shade';
   @Column({ default: false }) isRequired: boolean;
 }
 

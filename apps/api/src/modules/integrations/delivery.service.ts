@@ -49,7 +49,7 @@ export class DeliveryService {
         WHERE e.id = $1
           AND e.status IN ('pending', 'retry_scheduled')
           AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= now())
-          AND EXISTS (SELECT 1 FROM integration_connections c WHERE c.id = e.connection_id AND c.status = 'active')
+          AND EXISTS (SELECT 1 FROM integration_connections c WHERE c.id = e.connection_id AND c.status = 'active' AND c.delivery_method <> 'pull')
           AND ${ORDERING_GATE}
       RETURNING e.id`,
       [eventId, String(this.cfg.delivery.leaseMs), this.workerId],
@@ -211,7 +211,7 @@ export class DeliveryService {
   async dueEvents(limit = 200): Promise<Array<{ id: string; organization_id: string }>> {
     return this.ds.query(
       `SELECT e.id, e.organization_id FROM integration_events e
-         JOIN integration_connections c ON c.id = e.connection_id AND c.status = 'active'
+         JOIN integration_connections c ON c.id = e.connection_id AND c.status = 'active' AND c.delivery_method <> 'pull'
         WHERE e.status IN ('pending', 'retry_scheduled') AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= now())
           AND ${ORDERING_GATE}
         ORDER BY e.next_attempt_at NULLS FIRST, e.sequence

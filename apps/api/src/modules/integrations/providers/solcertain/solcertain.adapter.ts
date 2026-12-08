@@ -4,11 +4,12 @@ import { EntityManager } from 'typeorm';
 import { AppConfig, CONFIG } from '@/config';
 import { RequestContext } from '@/common/request-context';
 import { TimelineService } from '@/modules/activities/timeline.service';
+import { recomputeRevenueRecord } from '@/modules/revenue/revenue-calc';
 import { IntegrationAlertsService } from '../../integration-alerts.service';
 import { IntegrationConnection, IntegrationEvent } from '../../integration.entities';
 import { ConnectionTestResult, DeliveryResult, DeliveryTarget, DomainEvent, ProviderAdapter } from '../../provider-adapter';
 import {
-  SOLCERTAIN_FIELDS, SolcertainStage, ValidationIssue, buildSolcertainPayload, isWithinCancellationWindow, resolveSolcertainAttribution,
+  SOLCERTAIN_FIELDS, SolcertainStage, ValidationIssue, buildSolcertainPayload, cancellationEligibility, resolveSolcertainAttribution,
 } from './solcertain.payload';
 
 export const SOLCERTAIN = 'solcertain';
@@ -26,7 +27,7 @@ export class SolcertainAdapter implements ProviderAdapter {
   ) {}
 
   defaultSettings() {
-    return { cancellationWindowDays: 90, cancellationWindowMode: 'elapsed', pullApprovalNote: null };
+    return { cancellationWindowDays: 90, cancellationWindowMode: 'elapsed', cancellationWindowAnchor: 'closed_at', pullApprovalNote: null };
   }
 
   validateSettings(s: Record<string, any>) {
@@ -35,6 +36,8 @@ export class SolcertainAdapter implements ProviderAdapter {
       errors.push('cancellationWindowDays must be an integer between 1 and 365');
     if (s.cancellationWindowMode !== undefined && !['elapsed', 'calendar_days'].includes(s.cancellationWindowMode))
       errors.push("cancellationWindowMode must be 'elapsed' or 'calendar_days'");
+    if (s.cancellationWindowAnchor !== undefined && !['closed_at', 'installed_at'].includes(s.cancellationWindowAnchor))
+      errors.push("cancellationWindowAnchor must be 'closed_at' or 'installed_at'");
     return errors;
   }
 
@@ -71,20 +74,25 @@ export class SolcertainAdapter implements ProviderAdapter {
 
   private windowFor(conn: IntegrationConnection, timezone: string) {
     const s = { ...this.defaultSettings(), ...conn.settings };
-    return { days: Number(s.cancellationWindowDays), mode: s.cancellationWindowMode as 'elapsed' | 'calendar_days', timezone };
+    return {
+      days: Number(s.cancellationWindowDays),
+      mode: s.cancellationWindowMode as 'elapsed' | 'calendar_days',
+      anchor: s.cancellationWindowAnchor as 'closed_at' | 'installed_at',
+      timezone,
+    };
   }
 
   private async onCancelled(m: EntityManager, ctx: RequestContext, conn: IntegrationConnection, dealId: string, event: DomainEvent & { outboxId: string }) {
     const attribution = await resolveSolcertainAttribution(m, ctx.orgId, dealId, conn.leadProviderId);
     if (!attribution.isSolcertain) return [];
     const [deal] = await m.query(
-      `SELECT d.first_closed_won_at, d.cancelled_at, o.timezone FROM deals d JOIN organizations o ON o.id = d.organization_id
+      `SELECT d.first_closed_won_at, d.cancelled_at, d.installed_at, o.timezone FROM deals d JOIN organizations o ON o.id = d.organization_id
         WHERE d.organization_id = $1 AND d.id = $2`,
       [ctx.orgId, dealId],
     );
     if (!deal?.first_closed_won_at || !deal.cancelled_at) return [];
     const window = this.windowFor(conn, deal.timezone);
-    const eligible = isWithinCancellationWindow(new Date(deal.first_closed_won_at), new Date(deal.cancelled_at), window);
+    const { eligible } = cancellationEligibility(window, new Date(deal.first_closed_won_at), deal.installed_at ? new Date(deal.installed_at) : null, new Date(deal.cancelled_at));
     if (!eligible) {
       await m.query(
         `UPDATE revenue_share_records SET clawback_status = 'not_eligible', updated_at = now()
@@ -93,7 +101,7 @@ export class SolcertainAdapter implements ProviderAdapter {
       );
       await this.timeline.record(m, ctx, {
         type: 'integration',
-        subject: `Cancellation outside the ${window.days}-day Solcertain window — recorded internally, not sent`,
+        subject: `Cancellation outside the ${window.days}-day Solcertain window (from ${window.anchor === 'installed_at' ? 'installation' : 'close'}) — recorded internally, not sent`,
         dealId,
         metadata: { provider: SOLCERTAIN, eligible: false, window },
       });
@@ -115,7 +123,7 @@ export class SolcertainAdapter implements ProviderAdapter {
     const push = (id: string | null) => id && ids.push(id);
     push(await this.createEvent(m, ctx, conn, dealId, 'closed_won', null));
     if (deal.installed_at) push(await this.createEvent(m, ctx, conn, dealId, 'installed', null));
-    if (deal.cancelled_at && isWithinCancellationWindow(new Date(deal.first_closed_won_at), new Date(deal.cancelled_at), this.windowFor(conn, deal.timezone)))
+    if (deal.cancelled_at && cancellationEligibility(this.windowFor(conn, deal.timezone), new Date(deal.first_closed_won_at), deal.installed_at ? new Date(deal.installed_at) : null, new Date(deal.cancelled_at)).eligible)
       push(await this.createEvent(m, ctx, conn, dealId, 'cancelled', null));
     return ids;
   }
@@ -210,30 +218,23 @@ export class SolcertainAdapter implements ProviderAdapter {
         [ctx.orgId, dealId, conn.leadProviderId],
       );
       if (!row?.provider_id) return;
-      const [agreement] = await m.query(
-        `SELECT id, pricing_model, rate::text AS rate, flat_fee::text AS flat_fee FROM partner_agreements
-          WHERE organization_id = $1 AND provider_id = $2
-            AND (effective_from IS NULL OR effective_from <= $3::date) AND (effective_to IS NULL OR effective_to >= $3::date)
-          ORDER BY effective_from DESC NULLS LAST LIMIT 1`,
-        [ctx.orgId, row.provider_id, row.first_closed_won_at],
-      );
-      const liability = computeLiability(agreement, row.system_size_watts, row.contract_value);
       await m.query(
-        `INSERT INTO revenue_share_records (organization_id, deal_id, provider_id, connection_id, agreement_id, closed_at, system_size_watts,
-                                           contract_value, expected_liability, liability_status, closed_won_event_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+        `INSERT INTO revenue_share_records (organization_id, deal_id, provider_id, connection_id, closed_at, system_size_watts, contract_value, closed_won_event_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
          ON CONFLICT (organization_id, deal_id, provider_id) DO UPDATE SET closed_won_event_id = EXCLUDED.closed_won_event_id, updated_at = now()`,
-        [ctx.orgId, dealId, row.provider_id, conn.id, agreement?.id ?? null, row.first_closed_won_at, row.system_size_watts, row.contract_value,
-          liability, liability == null ? 'pricing_unconfigured' : 'calculated', eventId],
+        [ctx.orgId, dealId, row.provider_id, conn.id, row.first_closed_won_at, row.system_size_watts, row.contract_value, eventId],
       );
+      await recomputeRevenueRecord(m, ctx.orgId, dealId);
     } else if (stage === 'installed') {
       await m.query(`UPDATE revenue_share_records SET installed_event_id = $3, updated_at = now() WHERE organization_id = $1 AND deal_id = $2`, [ctx.orgId, dealId, eventId]);
+      await recomputeRevenueRecord(m, ctx.orgId, dealId);
     } else {
       await m.query(
-        `UPDATE revenue_share_records SET cancelled_event_id = $3, clawback_status = 'expected', expected_clawback_amount = expected_liability, updated_at = now()
+        `UPDATE revenue_share_records SET cancelled_event_id = $3, clawback_status = 'expected', updated_at = now()
           WHERE organization_id = $1 AND deal_id = $2`,
         [ctx.orgId, dealId, eventId],
       );
+      await recomputeRevenueRecord(m, ctx.orgId, dealId); // sets the clawback amount, or 'none' if never billable
     }
   }
 
@@ -336,12 +337,4 @@ export class SolcertainAdapter implements ProviderAdapter {
     }
     return { ok: checks.every((c) => c.ok), checks };
   }
-}
-
-export function computeLiability(agreement: { pricing_model: string; rate: string | null; flat_fee: string | null } | undefined, watts: number | null, value: string | null): string | null {
-  if (!agreement || agreement.pricing_model === 'unconfigured') return null;
-  if (agreement.pricing_model === 'per_watt' && agreement.rate && watts) return (Number(agreement.rate) * watts).toFixed(2);
-  if (agreement.pricing_model === 'percent_of_contract' && agreement.rate && value) return (Number(agreement.rate) * Number(value)).toFixed(2);
-  if (agreement.pricing_model === 'flat_fee' && agreement.flat_fee) return Number(agreement.flat_fee).toFixed(2);
-  return null;
 }

@@ -24,9 +24,12 @@ class AgreementDto {
   @IsOptional() @IsUUID() providerId?: string;
   @IsOptional() @IsUUID() connectionId?: string | null;
   @IsOptional() @IsString() name?: string;
-  @IsOptional() @IsIn(['unconfigured', 'per_watt', 'percent_of_contract', 'flat_fee']) pricingModel?: any;
+  @IsOptional() @IsIn(['unconfigured', 'per_watt', 'per_installed_watt', 'percent_of_contract', 'flat_fee']) pricingModel?: any;
   @IsOptional() @IsNumberString() rate?: string | null;
   @IsOptional() @IsNumberString() flatFee?: string | null;
+  @IsOptional() @IsNumberString() minRate?: string | null;
+  @IsOptional() @IsInt() @Min(0) eligibleMinWatts?: number | null;
+  @IsOptional() @IsInt() @Min(0) eligibleMaxWatts?: number | null;
   @IsOptional() @IsInt() @Min(1) @Max(365) clawbackWindowDays?: number;
   @IsOptional() @IsDateString() effectiveFrom?: string | null;
   @IsOptional() @IsDateString() effectiveTo?: string | null;

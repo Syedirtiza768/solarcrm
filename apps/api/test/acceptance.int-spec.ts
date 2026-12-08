@@ -496,3 +496,60 @@ describe('Pull API alternative', () => {
     await integ.patch('/api/v1/integrations/connections/solcertain').send({ deliveryMethod: 'push' });
   });
 });
+
+describe('Per-installed-watt RevShare (Solcertain terms, Dec 2026)', () => {
+  const st = async () => (await import('supertest')).default;
+
+  it('bills delivery rate × installed watts at installation, with floor, range and corrections', async () => {
+    const existing = await admin.get('/api/v1/partner-agreements');
+    expect(existing.status).toBe(200);
+    const list = Array.isArray(existing.body) ? existing.body : existing.body.data ?? existing.body.rows ?? [];
+    const prior = list.find((a: any) => a.providerId === A.providers.solcertain.id);
+    const body = { providerId: A.providers.solcertain.id, name: 'Solcertain RevShare', pricingModel: 'per_installed_watt', rate: '0.12', minRate: '0.10', eligibleMinWatts: 2000, eligibleMaxWatts: 30000, effectiveFrom: null, effectiveTo: null };
+    const ag = prior ? await admin.patch(`/api/v1/partner-agreements/${prior.id}`).send(body) : await admin.post('/api/v1/partner-agreements').send(body);
+    expect([200, 201]).toContain(ag.status);
+
+    // closed but not installed → awaiting installation, nothing billable yet
+    const { dealId, lead } = await closedDeal({ watts: 8400, externalId: 'lp_watt_1', signedAt: daysAgo(6), closedAt: daysAgo(5) });
+    const deal = await admin.get(`/api/v1/deals/${dealId}`);
+    let recon = await admin.get('/api/v1/reconciliation');
+    let row = recon.body.rows.find((x: any) => x.leadId === lead.externalId || x.leadId === 'lp_watt_1');
+    expect(row.liabilityStatus).toBe('awaiting_installation');
+    expect(row.billableAt).toBeNull();
+
+    // installed watts differ from contracted watts: installed governs
+    const installedAt = daysAgo(1);
+    const inst = await ops.post(`/api/v1/projects/${deal.body.project.id}/confirm-installation`).send({ installedAt, installedSystemWatts: 8000 });
+    expect(inst.status).toBe(200);
+    recon = await admin.get('/api/v1/reconciliation');
+    row = recon.body.rows.find((x: any) => x.leadId === 'lp_watt_1');
+    expect(row).toMatchObject({ liabilityStatus: 'calculated', installedWatts: 8000, expectedLiability: '960.00' });
+    expect(Number(row.rateCentsPerWatt)).toBe(12);
+    expect(row.billableAt).toBeTruthy();
+
+    // correction after installation recomputes
+    const fix = await ops.patch(`/api/v1/projects/${deal.body.project.id}`).send({ installedSystemWatts: 9000 });
+    expect(fix.status).toBe(200);
+    recon = await admin.get('/api/v1/reconciliation');
+    row = recon.body.rows.find((x: any) => x.leadId === 'lp_watt_1');
+    expect(row).toMatchObject({ installedWatts: 9000, expectedLiability: '1080.00' });
+
+    // out of range: > 30,000 W bills nothing
+    const big = await closedDeal({ watts: 31000, externalId: 'lp_watt_big', signedAt: daysAgo(6), closedAt: daysAgo(5) });
+    const bigDeal = await admin.get(`/api/v1/deals/${big.dealId}`);
+    await ops.post(`/api/v1/projects/${bigDeal.body.project.id}/confirm-installation`).send({ installedAt, installedSystemWatts: 31000 });
+    recon = await admin.get('/api/v1/reconciliation');
+    expect(recon.body.rows.find((x: any) => x.leadId === 'lp_watt_big')).toMatchObject({ liabilityStatus: 'out_of_range', expectedLiability: '0.00' });
+
+    // pull API exposes the reconciliation keys
+    await integ.patch('/api/v1/integrations/connections/solcertain').send({ deliveryMethod: 'pull' });
+    const key = await integ.post('/api/v1/api-keys').send({ name: 'Solcertain pull watts', scopes: ['solcertain.deals.read'] });
+    const http = await st();
+    const res = await http(app.getHttpServer()).get('/api/v1/integrations/solcertain/deals?limit=200').set('Authorization', `Bearer ${key.body.secret}`);
+    expect(res.status).toBe(200);
+    const pulled = res.body.data.find((d: any) => d.solcertain_lead_id === 'lp_watt_1');
+    expect(pulled).toMatchObject({ installed_watts: 9000, solcertain_system_watts: 9000 });
+    expect(pulled.installation_confirmed_at).toBeTruthy();
+    await integ.patch('/api/v1/integrations/connections/solcertain').send({ deliveryMethod: 'push' });
+  });
+});

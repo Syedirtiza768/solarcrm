@@ -377,7 +377,8 @@ export class DealsService {
         d.cancelledAt = null;
         d.cancellationReason = null;
         await m.query(
-          `UPDATE revenue_share_records SET reconciliation_flags = array_append(reconciliation_flags, 'reinstated_after_cancellation'), updated_at = now()
+          `UPDATE revenue_share_records SET reconciliation_flags = array_append(reconciliation_flags, 'reinstated_after_cancellation'),
+                    clawback_status = 'none', expected_clawback_amount = NULL, updated_at = now()
             WHERE organization_id = $1 AND deal_id = $2`,
           [ctx.orgId, d.id],
         );
@@ -426,7 +427,8 @@ export class DealsService {
         throw new ForbiddenException({ code: 'permission_denied', message: 'Reinstating a cancelled opportunity requires deals.reopen' });
       if (from.semantic === 'cancelled')
         await m.query(
-          `UPDATE revenue_share_records SET reconciliation_flags = array_append(reconciliation_flags, 'reinstated_after_cancellation'), updated_at = now()
+          `UPDATE revenue_share_records SET reconciliation_flags = array_append(reconciliation_flags, 'reinstated_after_cancellation'),
+                    clawback_status = 'none', expected_clawback_amount = NULL, updated_at = now()
             WHERE organization_id = $1 AND deal_id = $2`,
           [ctx.orgId, d.id],
         );

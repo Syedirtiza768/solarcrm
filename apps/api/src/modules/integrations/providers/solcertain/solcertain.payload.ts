@@ -78,7 +78,7 @@ export async function buildSolcertainPayload(
 ): Promise<{ payload: SolcertainPayload | null; errors: ValidationIssue[] }> {
   const [row] = await m.query(
     `SELECT d.reference, d.first_closed_won_at, c.first_name, c.last_name, p.zip,
-            k.system_size_watts, k.contract_value::text AS contract_value, k.signed_at, sp.installed_at
+            k.system_size_watts, k.contract_value::text AS contract_value, k.signed_at, sp.installed_at, sp.installed_system_watts
        FROM deals d
        JOIN contacts c ON c.id = d.contact_id
        LEFT JOIN properties p ON p.id = d.property_id
@@ -95,7 +95,9 @@ export async function buildSolcertainPayload(
   if (!leadId?.trim()) errors.push({ field: 'lead_id', message: 'Original Solcertain lead ID is missing. Add the external lead reference to the originating lead.' });
   if (!row.first_closed_won_at) errors.push({ field: 'closed_at', message: 'Deal has no Closed Won timestamp' });
   if (!row.signed_at) errors.push({ field: 'contract', message: 'No signed primary contract' });
-  const watts = row.system_size_watts == null ? null : Number(row.system_size_watts);
+  // Solcertain bills on INSTALLED watts: once installed, events carry the as-built size
+  const sizeSource = stage !== 'closed_won' && row.installed_at && row.installed_system_watts ? row.installed_system_watts : row.system_size_watts;
+  const watts = sizeSource == null ? null : Number(sizeSource);
   if (!watts || !Number.isInteger(watts) || watts <= 0) errors.push({ field: 'system_size_watts', message: 'Contracted DC system size (watts) must be a positive integer' });
   const value = row.contract_value == null ? null : Number(row.contract_value);
   if (!value || !(value > 0)) errors.push({ field: 'contract_value_usd', message: 'Signed contract value must be greater than zero' });
@@ -132,6 +134,21 @@ export interface CancellationWindow {
   days: number;
   mode: 'elapsed' | 'calendar_days';
   timezone: string;
+  /** What the window is measured from. Solcertain (Dec 2026): installation confirmed. */
+  anchor?: 'closed_at' | 'installed_at';
+}
+
+/**
+ * Whether a cancellation must be reported to the partner (clawback / credit window).
+ * With anchor = installed_at, a deal cancelled before installation was never billable: it is still reported
+ * (so the partner never bills it) but there is nothing to claw back.
+ */
+export function cancellationEligibility(w: CancellationWindow, closedAt: Date, installedAt: Date | null, cancelledAt: Date) {
+  if ((w.anchor ?? 'closed_at') === 'installed_at') {
+    if (!installedAt) return { eligible: true, billable: false, anchor: 'installed_at' as const };
+    return { eligible: isWithinCancellationWindow(installedAt, cancelledAt, w), billable: true, anchor: 'installed_at' as const };
+  }
+  return { eligible: isWithinCancellationWindow(closedAt, cancelledAt, w), billable: true, anchor: 'closed_at' as const };
 }
 
 /** Cancellation eligibility for clawback. See docs/05-solcertain-integration.md — confirm boundary with Solcertain. */

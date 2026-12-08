@@ -34,7 +34,7 @@ class VoidDto {
 class MappingRow {
   @IsString() sourcePath: string;
   @IsString() targetField: string;
-  @IsIn(['none', 'trim', 'lower', 'upper', 'digits', 'zip5', 'phone', 'number', 'iso_date', 'kw_to_w']) transform: any;
+  @IsIn(['none', 'trim', 'lower', 'upper', 'digits', 'zip5', 'phone', 'number', 'iso_date', 'kw_to_w', 'homeowner', 'shade']) transform: any;
   @IsBoolean() isRequired: boolean;
 }
 class MappingsDto {

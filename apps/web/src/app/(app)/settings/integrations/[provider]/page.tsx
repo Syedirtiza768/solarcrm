@@ -61,9 +61,13 @@ function IntegrationPage() {
           <>
             {can('integrations.manage') && <Button icon={<PlugZap className="size-3.5" />} loading={test.isPending} onClick={() => test.mutate()}>Test connection</Button>}
             <Button icon={<Download className="size-3.5" />} onClick={() => download(`/integrations/connections/${provider}/events.csv`, undefined, `${provider}-events.csv`)}>Export</Button>
-            {can('integrations.manage') && (c.status === 'active'
-              ? <Button variant="danger" loading={toggle.isPending} onClick={() => toggle.mutate(false)}>Pause delivery</Button>
-              : <Button variant="primary" loading={toggle.isPending} onClick={() => toggle.mutate(true)}>Enable delivery</Button>)}
+            {c.deliveryMethod === 'pull' ? (
+              <Badge tone="info">Delivery: Solcertain polls the pull API</Badge>
+            ) : (
+              can('integrations.manage') && (c.status === 'active'
+                ? <Button variant="danger" loading={toggle.isPending} onClick={() => toggle.mutate(false)}>Pause delivery</Button>
+                : <Button variant="primary" loading={toggle.isPending} onClick={() => toggle.mutate(true)}>Enable delivery</Button>)
+            )}
           </>
         }
       />
@@ -181,11 +185,11 @@ function EventSheet({ id, onClose, onChanged }: { id: string; onClose: () => voi
 function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
   const can = useCan();
   const c = o.connection;
-  const [v, setV] = useState({ environment: c.environment, sandboxEndpointUrl: c.sandboxEndpointUrl ?? '', cancellationWindowDays: String(o.settings.cancellationWindowDays), cancellationWindowMode: o.settings.cancellationWindowMode });
+  const [v, setV] = useState({ environment: c.environment, sandboxEndpointUrl: c.sandboxEndpointUrl ?? '', cancellationWindowDays: String(o.settings.cancellationWindowDays), cancellationWindowMode: o.settings.cancellationWindowMode, cancellationWindowAnchor: o.settings.cancellationWindowAnchor ?? 'closed_at' });
   const [keyEnv, setKeyEnv] = useState<string | null>(null);
   const [secret, setSecret] = useState('');
   const save = useAction(
-    () => api(`/integrations/connections/${c.id}`, { method: 'PATCH', body: { environment: v.environment, sandboxEndpointUrl: v.sandboxEndpointUrl || null, settings: { cancellationWindowDays: Number(v.cancellationWindowDays), cancellationWindowMode: v.cancellationWindowMode } } }),
+    () => api(`/integrations/connections/${c.id}`, { method: 'PATCH', body: { environment: v.environment, sandboxEndpointUrl: v.sandboxEndpointUrl || null, settings: { cancellationWindowDays: Number(v.cancellationWindowDays), cancellationWindowMode: v.cancellationWindowMode, cancellationWindowAnchor: v.cancellationWindowAnchor } } }),
     { success: 'Configuration saved', onSuccess: onSaved },
   );
   const setKey = useAction(() => api(`/integrations/connections/${c.id}/credentials`, { method: 'PUT', body: { environment: keyEnv, kind: 'api_key', secret } }), {
@@ -211,7 +215,7 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
           <Field label="Delivery method"><Input disabled value={c.deliveryMethod === 'push' ? 'Webhook push (recommended by the specification)' : titleCase(c.deliveryMethod)} /></Field>
         </div>
       </Card>
-      <Card title="Cancellation window (clawback eligibility)">
+      <Card title="Cancellation window (clawback eligibility)" action={editable && <Button size="xs" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Save</Button>}>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Window (days)"><Input disabled={!editable} inputMode="numeric" value={v.cancellationWindowDays} onChange={(e) => setV({ ...v, cancellationWindowDays: e.target.value })} /></Field>
           <Field label="Boundary rule">
@@ -220,7 +224,13 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
               <option value="calendar_days">Calendar days (org timezone)</option>
             </Select>
           </Field>
-          <div className="col-span-2"><Banner tone="info" title="Confirm the exact 90-day interpretation with Solcertain before go-live">Cancellations outside the window are recorded internally only and do not reverse the original billable event.</Banner></div>
+          <Field label="Measured from" className="col-span-2">
+            <Select disabled={!editable} value={v.cancellationWindowAnchor} onChange={(e) => setV({ ...v, cancellationWindowAnchor: e.target.value })}>
+              <option value="installed_at">Installation confirmed (Solcertain, confirmed Dec 2026)</option>
+              <option value="closed_at">Closed Won (original spec)</option>
+            </Select>
+          </Field>
+          <div className="col-span-2"><Banner tone="info" title="Outside the window the deal is final">Cancellations outside the window are recorded internally only and do not reverse the billable event. With "installation confirmed", a deal cancelled before installation was never billable.</Banner></div>
         </div>
       </Card>
       <Card title="Credentials" padded={false} className="xl:col-span-2">

@@ -17,23 +17,36 @@ import { LeadIntakeInput, LeadIntakeService } from './lead-intake.service';
  * lead delivery specification; administrators can override this per connection (field mappings).
  */
 export const DEFAULT_INBOUND_MAPPING: Array<Pick<IntegrationFieldMapping, 'sourcePath' | 'targetField' | 'transform' | 'isRequired'>> = [
-  { sourcePath: 'lead_id', targetField: 'externalId', transform: 'trim', isRequired: true },
+  { sourcePath: 'lead_id|lp_lead_id|solcertain_lead_id', targetField: 'externalId', transform: 'trim', isRequired: true },
   { sourcePath: 'first_name', targetField: 'contact.firstName', transform: 'trim', isRequired: true },
   { sourcePath: 'last_name', targetField: 'contact.lastName', transform: 'trim', isRequired: false },
   { sourcePath: 'email', targetField: 'contact.email', transform: 'lower', isRequired: false },
   { sourcePath: 'phone', targetField: 'contact.phone', transform: 'phone', isRequired: false },
-  { sourcePath: 'address', targetField: 'property.street', transform: 'trim', isRequired: false },
+  { sourcePath: 'address|street', targetField: 'property.street', transform: 'trim', isRequired: false },
   { sourcePath: 'city', targetField: 'property.city', transform: 'trim', isRequired: false },
   { sourcePath: 'state', targetField: 'property.state', transform: 'upper', isRequired: false },
-  { sourcePath: 'zip', targetField: 'property.zip', transform: 'zip5', isRequired: false },
-  { sourcePath: 'utility', targetField: 'property.utilityProvider', transform: 'trim', isRequired: false },
-  { sourcePath: 'avg_monthly_bill', targetField: 'property.avgMonthlyBill', transform: 'number', isRequired: false },
+  { sourcePath: 'zip|zip_code|postal_code', targetField: 'property.zip', transform: 'zip5', isRequired: false },
+  { sourcePath: 'homeowner|is_homeowner', targetField: 'property.ownershipStatus', transform: 'homeowner', isRequired: false },
+  { sourcePath: 'roof_shade|shade', targetField: 'property.shading', transform: 'shade', isRequired: false },
+  { sourcePath: 'monthly_electric_bill|avg_monthly_bill|electric_bill', targetField: 'property.avgMonthlyBill', transform: 'number', isRequired: false },
+  { sourcePath: 'utility|utility_provider', targetField: 'property.utilityProvider', transform: 'trim', isRequired: false },
+  { sourcePath: 'trustedform_cert_url|trusted_form_cert_url|xxTrustedFormCertUrl', targetField: 'consent.trustedFormUrl', transform: 'trim', isRequired: false },
+  { sourcePath: 'consent_timestamp|tcpa_consent_timestamp', targetField: 'consent.capturedAt', transform: 'iso_date', isRequired: false },
+  { sourcePath: 'consent_text|tcpa_consent_text', targetField: 'consent.disclosureText', transform: 'trim', isRequired: false },
   { sourcePath: 'campaign', targetField: 'campaign', transform: 'trim', isRequired: false },
-  { sourcePath: 'created_at', targetField: 'acquiredAt', transform: 'iso_date', isRequired: false },
+  { sourcePath: 'created_at|delivered_at', targetField: 'acquiredAt', transform: 'iso_date', isRequired: false },
 ];
 
-function get(obj: any, path: string) {
+function getOne(obj: any, path: string) {
   return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
+}
+/** "a|b|c" → first non-empty value among the alternatives */
+function get(obj: any, path: string) {
+  for (const p of path.split('|')) {
+    const v = getOne(obj, p.trim());
+    if (v !== undefined && v !== null && v !== '') return v;
+  }
+  return undefined;
 }
 function set(obj: any, path: string, value: unknown) {
   const keys = path.split('.');
@@ -54,6 +67,18 @@ function transform(v: unknown, t: IntegrationFieldMapping['transform']) {
     case 'number': return Number.isNaN(Number(s)) ? null : Number(s);
     case 'iso_date': return Number.isNaN(Date.parse(s)) ? null : new Date(s).toISOString();
     case 'kw_to_w': return Math.round(Number(s) * 1000);
+    case 'homeowner': {
+      const t = s.trim().toLowerCase();
+      return ['true', 'yes', 'y', '1', 'owner', 'homeowner', 'own'].includes(t) ? 'owner' : ['false', 'no', 'n', '0', 'renter', 'rent'].includes(t) ? 'renter' : 'unknown';
+    }
+    case 'shade': {
+      const t = s.trim().toLowerCase();
+      if (/^(none|no( shade)?|full sun|no_shade)$/.test(t)) return 'none';
+      if (/(light|little|minimal)/.test(t)) return 'light';
+      if (/(partial|some|moderate|medium)/.test(t)) return 'moderate';
+      if (/(heavy|full|lots|mostly|high)/.test(t)) return 'heavy';
+      return 'unknown';
+    }
     default: return v;
   }
 }
@@ -105,6 +130,17 @@ export class InboundLeadsController {
       throw new UnprocessableEntityException({ code: 'missing_fields', message: 'Missing required fields', details: missing });
     }
 
+    const consent = mapped.consent as { trustedFormUrl?: string; capturedAt?: string; disclosureText?: string } | undefined;
+    delete mapped.consent;
+    const [org] = await this.ds.query(`SELECT name FROM organizations WHERE id = $1`, [conn.organizationId]);
+    const consents: LeadIntakeInput['consents'] =
+      consent && (consent.trustedFormUrl || consent.capturedAt)
+        ? [{
+            consentType: 'telemarketing', channel: 'phone', capturedAt: consent.capturedAt ?? null,
+            disclosureText: consent.disclosureText ?? null, companyName: org?.name ?? null,
+            evidence: { trustedFormCertUrl: consent.trustedFormUrl ?? null, source: conn.providerKey, receivedAt: new Date().toISOString() },
+          }]
+        : [];
     const [provider] = await this.ds.query(`SELECT key FROM lead_providers WHERE id = $1 OR (organization_id = $2 AND key = $3) LIMIT 1`, [
       conn.leadProviderId, conn.organizationId, conn.providerKey,
     ]);
@@ -112,13 +148,15 @@ export class InboundLeadsController {
       ...mapped,
       property: Object.keys(mapped.property).length ? mapped.property : null,
       providerKey: provider?.key ?? conn.providerKey,
+      consents,
       receivedVia: 'inbound_webhook',
       rawPayload: redact(body) as Record<string, unknown>,
     };
     try {
       const r = await this.intake.intake(systemContext(conn.organizationId, 'inbound'), input);
       await log(r.duplicate ? 'duplicate' : 'accepted', { leadId: r.lead.id, externalId: input.externalId ?? null });
-      return { received: true, duplicate: r.duplicate, lead_id: r.lead.id };
+      // 200 for accepted and duplicate; 422 for rejected (missing/invalid fields)
+      return { received: true, accepted: !r.duplicate, duplicate: r.duplicate, status: r.duplicate ? 'duplicate' : 'accepted', lead_id: r.lead.id };
     } catch (e) {
       await log('rejected', { error: (e as any).response?.message ?? (e as Error).message, externalId: input.externalId ?? null });
       throw e;

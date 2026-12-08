@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, UseInterceptors } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsISO8601, IsOptional, IsString, IsUUID, ValidateIf } from 'class-validator';
+import { IsBoolean, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Min, ValidateIf } from 'class-validator';
 import { RequirePermissions } from '@/common/decorators';
 import { IdempotencyInterceptor } from '@/common/idempotency.interceptor';
 import { PageQuery } from '@/common/pagination';
@@ -18,6 +18,7 @@ class UpdateProjectDto {
   @IsOptional() @IsBoolean() hoaRequired?: boolean | null;
   @IsOptional() @IsISO8601() siteSurveyAt?: string | null;
   @IsOptional() @IsISO8601() installScheduledAt?: string | null;
+  @IsOptional() @IsInt() @Min(1) installedSystemWatts?: number;
 }
 class ProjectTransitionDto {
   @IsUUID() stageId: string;
@@ -25,6 +26,8 @@ class ProjectTransitionDto {
 }
 class InstallDto {
   @IsISO8601() installedAt: string;
+  /** As-built DC watts; defaults to the signed contract size */
+  @IsOptional() @IsInt() @Min(1) installedSystemWatts?: number;
   @IsOptional() @IsString() note?: string;
 }
 class MilestoneDto {

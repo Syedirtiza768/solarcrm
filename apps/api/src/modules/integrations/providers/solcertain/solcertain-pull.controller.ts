@@ -68,8 +68,8 @@ export class SolcertainPullController {
     }
     params.push(q.limit + 1);
     const rows = await this.ds.query(
-      `SELECT d.id, d.reference, d.first_closed_won_at, d.cancelled_at, d.updated_at, d.updated_at::text AS updated_at_raw, c.first_name, c.last_name, p.zip,
-              k.system_size_watts, k.contract_value::text AS contract_value, sp.installed_at, elr.external_id
+      `SELECT d.id, d.reference, d.name AS deal_name, d.first_closed_won_at, d.cancelled_at, d.updated_at, d.updated_at::text AS updated_at_raw, c.first_name, c.last_name, p.zip,
+              k.system_size_watts, k.contract_value::text AS contract_value, sp.installed_at, sp.installed_system_watts, elr.external_id
          FROM deals d
          JOIN attribution_records ar ON ar.deal_id = d.id AND ar.is_billable AND ar.superseded_at IS NULL
          JOIN lead_providers lp ON lp.id = ar.provider_id AND (lp.key = 'solcertain' OR lp.id = $2)
@@ -88,19 +88,29 @@ export class SolcertainPullController {
     const page = rows.slice(0, q.limit);
     const last = page[page.length - 1];
     return {
-      data: page.map((r: any) => ({
+      data: page.map((r: any) => {
+        const installedWatts = r.installed_at ? (r.installed_system_watts ?? r.system_size_watts) : null;
+        return {
         deal_id: r.reference,
+        deal_name: r.deal_name,
         lead_id: r.external_id,
+        // Solcertain's reconciliation field names (confirmed Dec 2026)
+        solcertain_lead_id: r.external_id,
         stage: r.cancelled_at ? 'cancelled' : r.installed_at ? 'installed' : 'closed_won',
         system_size_watts: r.system_size_watts,
+        installed_watts: installedWatts,
+        /** Installed watts once installation is confirmed, otherwise the contracted size */
+        solcertain_system_watts: installedWatts ?? r.system_size_watts,
         contract_value_usd: r.contract_value == null ? null : Number(r.contract_value),
         closed_at: isoSeconds(new Date(r.first_closed_won_at)),
         installed_at: r.installed_at ? isoSeconds(new Date(r.installed_at)) : null,
+        installation_confirmed_at: r.installed_at ? isoSeconds(new Date(r.installed_at)) : null,
         cancelled_at: r.cancelled_at ? isoSeconds(new Date(r.cancelled_at)) : null,
         customer_name: `${r.first_name} ${r.last_name}`.trim(),
         customer_zip: zip5(r.zip),
         updated_at: new Date(r.updated_at).toISOString(),
-      })),
+        };
+      }),
       next_cursor: rows.length > q.limit && last ? Buffer.from(JSON.stringify({ u: last.updated_at_raw, id: last.id })).toString('base64url') : null,
     };
   }

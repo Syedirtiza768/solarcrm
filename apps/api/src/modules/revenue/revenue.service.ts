@@ -4,8 +4,8 @@ import { stringify } from 'csv-stringify/sync';
 import { DataSource } from 'typeorm';
 import { RequestContext } from '@/common/request-context';
 import { AuditService } from '@/modules/audit/audit.service';
-import { computeLiability } from '@/modules/integrations/providers/solcertain/solcertain.adapter';
-import { isWithinCancellationWindow } from '@/modules/integrations/providers/solcertain/solcertain.payload';
+import { cancellationEligibility } from '@/modules/integrations/providers/solcertain/solcertain.payload';
+import { recomputeRevenueRecord } from './revenue-calc';
 import { PartnerAgreement, ReconciliationRecord, RevenueShareRecord } from './revenue.entities';
 
 export type ReconciliationRow = Record<string, any> & { closedWonEvent: { status: string; externalEventId: string | null }; installedEvent: { status: string }; cancelledEvent: { status: string }; flags: string[] };
@@ -33,7 +33,8 @@ export class RevenueService {
     if (q.status) where += ` AND coalesce(rc.status, 'unreconciled') = ANY($${params.push(q.status.split(','))})`;
     const rows = await this.ds.query(
       `SELECT rs.id AS revenue_share_record_id, d.id AS deal_uuid, d.reference AS deal_id, elr.external_id AS lead_id,
-              concat(c.first_name, ' ', c.last_name) AS customer_name, d.first_closed_won_at AS closed_at,
+              concat(c.first_name, ' ', c.last_name) AS customer_name, d.name AS deal_name, d.first_closed_won_at AS closed_at,
+              rs.installed_watts, rs.rate_applied::text AS rate_applied, rs.billable_at,
               coalesce(rs.system_size_watts, k.system_size_watts) AS system_size_watts, coalesce(rs.contract_value, k.contract_value)::text AS contract_value,
               d.installed_at, d.cancelled_at, d.cancellation_reason, o.timezone,
               rs.clawback_status, rs.expected_liability::text AS expected_liability, rs.liability_status, rs.expected_clawback_amount::text AS expected_clawback_amount,
@@ -62,9 +63,12 @@ export class RevenueService {
       params,
     );
     return rows.map((r: any) => {
-      const settings = { cancellationWindowDays: 90, cancellationWindowMode: 'elapsed', ...(r.conn_settings ?? {}) };
+      const settings = { cancellationWindowDays: 90, cancellationWindowMode: 'elapsed', cancellationWindowAnchor: 'closed_at', ...(r.conn_settings ?? {}) };
       const eligible = r.cancelled_at
-        ? isWithinCancellationWindow(new Date(r.closed_at), new Date(r.cancelled_at), { days: settings.cancellationWindowDays, mode: settings.cancellationWindowMode, timezone: r.timezone })
+        ? cancellationEligibility(
+            { days: settings.cancellationWindowDays, mode: settings.cancellationWindowMode, anchor: settings.cancellationWindowAnchor, timezone: r.timezone },
+            new Date(r.closed_at), r.installed_at ? new Date(r.installed_at) : null, new Date(r.cancelled_at),
+          ).eligible
         : null;
       const confirmed = (status: string | null, env: string | null) => (status === 'delivered' ? (env === 'mock' ? 'delivered_mock' : `delivered_${env}`) : status ?? 'not_created');
       return {
@@ -74,7 +78,12 @@ export class RevenueService {
         dealId: r.deal_id,
         leadId: r.lead_id,
         customerName: r.customer_name,
+        dealName: r.deal_name,
         closedAt: r.closed_at,
+        installedWatts: r.installed_watts,
+        rateApplied: r.rate_applied,
+        rateCentsPerWatt: r.rate_applied == null ? null : (Number(r.rate_applied) * 100).toFixed(2),
+        billableAt: r.billable_at,
         systemSizeWatts: r.system_size_watts,
         contractValue: r.contract_value,
         installationStatus: r.installed_at ? 'installed' : r.cancelled_at ? 'cancelled_before_install' : 'pending',
@@ -108,6 +117,8 @@ export class RevenueService {
       deals: rows.length,
       contractValue: sum('contractValue'),
       expectedLiability: rows.some((r) => r.liabilityStatus === 'pricing_unconfigured') ? null : sum('expectedLiability'),
+      awaitingInstallation: rows.filter((r) => r.liabilityStatus === 'awaiting_installation').length,
+      installedWatts: rows.reduce((a, r) => a + Number(r.installedWatts ?? 0), 0),
       pricingConfigured: !rows.some((r) => r.liabilityStatus === 'pricing_unconfigured'),
       invoiced: sum('invoicedAmount'),
       clawbacks: sum('clawbackAmount'),
@@ -124,12 +135,14 @@ export class RevenueService {
     await this.audit.log(null, ctx, 'reconciliation.exported', 'reconciliation', null, null, { rows: rows.length, providerKey: q.providerKey ?? 'solcertain' });
     return stringify(
       rows.map((r) => ({
-        solcertain_lead_id: r.leadId, internal_deal_id: r.dealId, customer_name: r.customerName, closing_date: r.closedAt?.toISOString?.() ?? r.closedAt,
+        crm_deal_id: r.dealId, deal_name: r.dealName, solcertain_lead_id: r.leadId, installed_watts: r.installedWatts ?? '',
+        rate_cents_per_watt: r.rateCentsPerWatt ?? '', billable_amount: r.expectedLiability ?? '',
+        installation_confirmed_date: r.billableAt ? new Date(r.billableAt).toISOString().slice(0, 10) : '', liability_status: r.liabilityStatus,
+        customer_name: r.customerName, closing_date: r.closedAt?.toISOString?.() ?? r.closedAt,
         contracted_system_size_watts: r.systemSizeWatts, contract_value_usd: r.contractValue, installation_status: r.installationStatus,
         installed_at: r.installedAt?.toISOString?.() ?? r.installedAt ?? '', cancellation_status: r.cancellationStatus, cancelled_at: r.cancelledAt?.toISOString?.() ?? r.cancelledAt ?? '',
         cancellation_eligible: r.cancellationEligible ?? '', closed_won_event_status: r.closedWonEvent.status, closed_won_external_event_id: r.closedWonEvent.externalEventId ?? '',
         installed_event_status: r.installedEvent.status, cancelled_event_status: r.cancelledEvent.status,
-        expected_revshare_liability: r.liabilityStatus === 'pricing_unconfigured' ? 'PRICING NOT CONFIGURED' : r.expectedLiability,
         invoiced_amount: r.invoicedAmount ?? '', clawback_amount: r.clawbackAmount ?? '', expected_clawback: r.expectedClawbackAmount ?? '',
         clawback_status: r.clawbackStatus, reconciliation_status: r.reconciliationStatus, flags: r.flags.join('|'),
       })),
@@ -169,31 +182,26 @@ export class RevenueService {
     const a = id ? await repo.findOne({ where: { id, organizationId: ctx.orgId } }) : repo.create({ organizationId: ctx.orgId });
     if (!a) throw new NotFoundException();
     const before = id ? { ...a } : null;
-    for (const k of ['providerId', 'connectionId', 'name', 'pricingModel', 'rate', 'flatFee', 'clawbackWindowDays', 'effectiveFrom', 'effectiveTo', 'notes'] as const)
+    for (const k of ['providerId', 'connectionId', 'name', 'pricingModel', 'rate', 'flatFee', 'minRate', 'eligibleMinWatts', 'eligibleMaxWatts', 'clawbackWindowDays', 'effectiveFrom', 'effectiveTo', 'notes'] as const)
       if (input[k] !== undefined) (a as any)[k] = input[k];
     if (!a.providerId || !a.name) throw new BadRequestException('providerId and name are required');
     if (a.pricingModel === 'per_watt' || a.pricingModel === 'percent_of_contract') {
       if (!a.rate || !(Number(a.rate) > 0)) throw new BadRequestException({ code: 'rate_required', message: 'A positive rate is required for this pricing model' });
     }
     if (a.pricingModel === 'flat_fee' && !(Number(a.flatFee) > 0)) throw new BadRequestException({ code: 'fee_required', message: 'A positive flat fee is required' });
+    if (a.pricingModel === 'per_installed_watt' && !(Number(a.rate) > 0) && !(Number(a.minRate) > 0))
+      throw new BadRequestException({ code: 'rate_required', message: 'Enter the delivery rate and/or the minimum (floor) rate per watt' });
+    if (a.eligibleMinWatts != null && a.eligibleMaxWatts != null && a.eligibleMinWatts > a.eligibleMaxWatts)
+      throw new BadRequestException({ code: 'invalid_range', message: 'Eligible minimum watts must not exceed the maximum' });
     await repo.save(a);
-    // recompute expected liability for records not yet invoiced
-    const records = await this.ds.query(
-      `SELECT rs.id, rs.system_size_watts, rs.contract_value::text AS contract_value FROM revenue_share_records rs
-         LEFT JOIN reconciliation_records rc ON rc.revenue_share_record_id = rs.id
-        WHERE rs.organization_id = $1 AND rs.provider_id = $2 AND (rc.id IS NULL OR rc.invoiced_amount IS NULL)
-          AND ($3::date IS NULL OR rs.closed_at >= $3::date) AND ($4::date IS NULL OR rs.closed_at < ($4::date + 1))`,
-      [ctx.orgId, a.providerId, a.effectiveFrom, a.effectiveTo],
+    // recompute every record for this provider; post-invoice changes are flagged rather than silently changed
+    const records: Array<{ deal_id: string }> = await this.ds.query(
+      `SELECT deal_id FROM revenue_share_records WHERE organization_id = $1 AND provider_id = $2`,
+      [ctx.orgId, a.providerId],
     );
-    for (const r of records) {
-      const liability = computeLiability({ pricing_model: a.pricingModel, rate: a.rate, flat_fee: a.flatFee }, r.system_size_watts, r.contract_value);
-      await this.ds.query(
-        `UPDATE revenue_share_records SET agreement_id = $2, expected_liability = $3, liability_status = $4,
-                expected_clawback_amount = CASE WHEN clawback_status IN ('expected','confirmed') THEN $3::numeric ELSE expected_clawback_amount END, updated_at = now()
-          WHERE id = $1`,
-        [r.id, a.id, liability, liability == null ? 'pricing_unconfigured' : 'calculated'],
-      );
-    }
+    await this.ds.transaction(async (m) => {
+      for (const r of records) await recomputeRevenueRecord(m, ctx.orgId, r.deal_id);
+    });
     await this.audit.log(null, ctx, id ? 'partner_agreement.updated' : 'partner_agreement.created', 'partner_agreement', a.id, before, a);
     return { ...a, recalculated: records.length };
   }

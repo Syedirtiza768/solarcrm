@@ -15,6 +15,14 @@ import { useAction, useProviders, useUrlState } from '@/lib/hooks';
 import { useCan } from '@/lib/session';
 
 const RECON_TONE: Record<string, any> = { unreconciled: 'neutral', matched: 'ok', discrepancy: 'warn', disputed: 'bad', resolved: 'ok' };
+const LIABILITY_SHORT: Record<string, string> = { pricing_unconfigured: 'n/c', awaiting_installation: 'at install', out_of_range: 'n/e' };
+const LIABILITY_HINT: Record<string, string> = {
+  pricing_unconfigured: 'Pricing not configured',
+  awaiting_installation: 'Billable when installation is confirmed (installed watts × rate)',
+  floor_only: 'Minimum at the floor rate — enter the delivery rate for the exact amount',
+  out_of_range: 'Installed size outside the eligible range — not billable',
+  calculated: 'Installed watts × applied rate',
+};
 const evtStatus = (s: string) => {
   const [base, env] = s.startsWith('delivered_') ? ['delivered', s.slice(10)] : [s, null];
   return base === 'not_created' ? <span className="text-ink-4">—</span> : <EventStatus status={base} env={env} />;
@@ -54,10 +62,11 @@ function ReconciliationPage() {
               </Banner>
             )}
             {s.deliveredToMockOnly > 0 && <Banner tone="warn" title={`${s.deliveredToMockOnly} closed_won events were delivered to the local mock only`}>Mock acknowledgements are not partner confirmations and must not be used for invoicing.</Banner>}
-            <div className="grid grid-cols-2 divide-x divide-line rounded-lg border border-line bg-surface shadow-card md:grid-cols-7">
+            <div className="grid grid-cols-2 divide-x divide-line rounded-lg border border-line bg-surface shadow-card md:grid-cols-8">
               {[
                 ['Deals', s.deals],
-                ['Signed value', money(s.contractValue)],
+                ['Installed watts', s.installedWatts ? s.installedWatts.toLocaleString() : '0'],
+                ['Awaiting install', s.awaitingInstallation],
                 ['Expected liability', s.expectedLiability === null ? 'Not configured' : money(s.expectedLiability, { cents: true })],
                 ['Invoiced', money(s.invoiced, { cents: true })],
                 ['Expected clawbacks', money(s.expectedClawbacks, { cents: true })],
@@ -77,7 +86,7 @@ function ReconciliationPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-xs text-ink-3">
-                  {['Solcertain lead ID', 'Deal', 'Customer', 'Closed', 'DC size', 'Contract value', 'Install', 'Cancellation', 'closed_won', 'Partner event ID', 'Liability', 'Clawback', 'Invoiced', 'Status'].map((h) => (
+                  {['Solcertain lead ID', 'Deal', 'Customer', 'Closed', 'Install confirmed', 'Installed W', 'Rate ¢/W', 'Billable', 'Cancellation', 'closed_won', 'Partner event ID', 'Clawback', 'Invoiced', 'Status'].map((h) => (
                     <th key={h} className="whitespace-nowrap border-b border-line bg-subtle px-3 py-2 text-left font-medium">{h}</th>
                   ))}
                 </tr>
@@ -90,9 +99,14 @@ function ReconciliationPage() {
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-xs"><Link href={`/opportunities/${r.dealUuid}`} onClick={(e) => e.stopPropagation()} className="hover:underline">{r.dealId}</Link></td>
                     <td className="whitespace-nowrap px-3 py-2">{r.customerName}</td>
                     <td className="whitespace-nowrap px-3 py-2 tabular">{date(r.closedAt)}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular">{kw(r.systemSizeWatts)}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular">{money(r.contractValue, { cents: true })}</td>
-                    <td className="px-3 py-2">{r.installationStatus === 'installed' ? <Badge tone="ok">Installed</Badge> : <span className="text-ink-3">{titleCase(r.installationStatus)}</span>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 tabular">{r.installedAt ? date(r.installedAt) : <span className="text-ink-4">{r.cancellationStatus === 'cancelled' ? 'Cancelled' : 'Pending'}</span>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right tabular">{r.installedWatts ? r.installedWatts.toLocaleString() : <span className="text-ink-4">—</span>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right tabular">{r.rateCentsPerWatt ?? <span className="text-ink-4">—</span>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right tabular">
+                      <Tooltip content={LIABILITY_HINT[r.liabilityStatus]}>
+                        <span>{r.expectedLiability != null ? <>{money(r.expectedLiability, { cents: true })}{r.liabilityStatus === 'floor_only' && <span className="ml-1 text-2xs text-warn">min</span>}</> : <span className="text-ink-4">{LIABILITY_SHORT[r.liabilityStatus] ?? '—'}</span>}</span>
+                      </Tooltip>
+                    </td>
                     <td className="whitespace-nowrap px-3 py-2">
                       {r.cancellationStatus === 'cancelled' ? (
                         <Tooltip content={r.cancellationEligible ? 'Inside the clawback window — cancellation event sent' : 'Outside the window — recorded internally only'}>
@@ -102,7 +116,7 @@ function ReconciliationPage() {
                     </td>
                     <td className="px-3 py-2">{evtStatus(r.closedWonEvent.status)}</td>
                     <td className="px-3 py-2 font-mono text-2xs text-ink-3">{r.closedWonEvent.externalEventId ?? '—'}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular">{r.liabilityStatus === 'pricing_unconfigured' ? <span className="text-ink-4">n/c</span> : money(r.expectedLiability, { cents: true })}</td>
+
                     <td className="px-3 py-2">{r.clawbackStatus !== 'none' ? <Badge tone={r.clawbackStatus === 'expected' ? 'warn' : r.clawbackStatus === 'confirmed' ? 'bad' : 'outline'}>{titleCase(r.clawbackStatus)}</Badge> : <span className="text-ink-4">—</span>}</td>
                     <td className="px-3 py-2 text-right tabular">{money(r.invoicedAmount, { cents: true })}</td>
                     <td className="px-3 py-2"><span className="flex items-center gap-1"><Badge tone={RECON_TONE[r.reconciliationStatus]}>{titleCase(r.reconciliationStatus)}</Badge>{r.flags.length > 0 && <Tooltip content={r.flags.map(titleCase).join(', ')}><span><Badge tone="warn">!</Badge></span></Tooltip>}</span></td>
@@ -128,7 +142,7 @@ function ReconSheet({ row, onClose, onSaved }: { row: any; onClose: () => void; 
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()} title={`${row.dealId} · ${row.customerName}`} subtitle={`Solcertain lead ${row.leadId ?? '(missing)'}`} actions={can('reconciliation.write') && <Button variant="primary" size="xs" loading={save.isPending} disabled={!row.revenueShareRecordId} onClick={() => save.mutate()}>Save</Button>}>
       <div className="flex flex-col gap-4 p-4">
-        <DefList items={[['Original close', dateTime(row.closedAt)], ['DC size', kw(row.systemSizeWatts)], ['Contract value', money(row.contractValue, { cents: true })], ['Installed', dateTime(row.installedAt)], ['Cancelled', row.cancelledAt ? `${dateTime(row.cancelledAt)} · ${row.cancellationReason ?? ''}` : '—']]} />
+        <DefList items={[['Original close', dateTime(row.closedAt)], ['Contracted size', kw(row.systemSizeWatts)], ['Installed', dateTime(row.installedAt)], ['Installed watts', row.installedWatts ? `${row.installedWatts.toLocaleString()} W` : '—'], ['Rate applied', row.rateCentsPerWatt ? `${row.rateCentsPerWatt} ¢/W` : '—'], ['Billable amount', row.expectedLiability != null ? money(row.expectedLiability, { cents: true }) : LIABILITY_HINT[row.liabilityStatus]], ['Cancelled', row.cancelledAt ? `${dateTime(row.cancelledAt)} · ${row.cancellationReason ?? ''}` : '—']]} />
         <div className="rounded-md border border-line">
           {[['closed_won', row.closedWonEvent], ['installed', row.installedEvent], ['cancelled', row.cancelledEvent]].map(([k, e]: any) => (
             <div key={k} className="flex items-center justify-between border-b border-line px-3 py-2 text-sm last:border-0">
@@ -159,9 +173,9 @@ function PricingDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () 
   const { data: providers } = useProviders();
   const a = agreements?.find((x) => x.provider?.key === 'solcertain');
   const [v, setV] = useState<any>(null);
-  const cur = v ?? (a ? { pricingModel: a.pricingModel, rate: a.rate ?? '', flatFee: a.flatFee ?? '', effectiveFrom: a.effectiveFrom ?? '', notes: a.notes ?? '' } : null);
+  const cur = v ?? (a ? { pricingModel: a.pricingModel, rate: a.rate ?? '', flatFee: a.flatFee ?? '', minRate: a.minRate ?? '', eligibleMinWatts: a.eligibleMinWatts ?? '', eligibleMaxWatts: a.eligibleMaxWatts ?? '', effectiveFrom: a.effectiveFrom ?? '', notes: a.notes ?? '' } : null);
   const save = useAction(
-    () => api(a ? `/partner-agreements/${a.id}` : '/partner-agreements', { method: a ? 'PATCH' : 'POST', body: { ...(a ? {} : { providerId: providers?.find((p) => p.key === 'solcertain')?.id, name: 'Solcertain RevShare Agreement' }), pricingModel: cur.pricingModel, rate: cur.rate || null, flatFee: cur.flatFee || null, effectiveFrom: cur.effectiveFrom || null, notes: cur.notes || null } }),
+    () => api(a ? `/partner-agreements/${a.id}` : '/partner-agreements', { method: a ? 'PATCH' : 'POST', body: { ...(a ? {} : { providerId: providers?.find((p) => p.key === 'solcertain')?.id, name: 'Solcertain RevShare Agreement' }), pricingModel: cur.pricingModel, rate: cur.rate || null, flatFee: cur.flatFee || null, minRate: cur.minRate || null, eligibleMinWatts: cur.eligibleMinWatts === '' ? null : Number(cur.eligibleMinWatts), eligibleMaxWatts: cur.eligibleMaxWatts === '' ? null : Number(cur.eligibleMaxWatts), effectiveFrom: cur.effectiveFrom || null, notes: cur.notes || null } }),
     { success: (r: any) => `Pricing saved · ${r.recalculated} liabilities recalculated`, onSuccess: () => { onSaved(); onClose(); } },
   );
   return (
@@ -171,11 +185,20 @@ function PricingDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () 
           <Field label="Pricing model" className="col-span-2">
             <Select value={cur.pricingModel} onChange={(e) => setV({ ...cur, pricingModel: e.target.value })}>
               <option value="unconfigured">Not configured</option>
-              <option value="per_watt">Per DC watt</option>
+              <option value="per_installed_watt">Per installed DC watt (billable at installation)</option>
+              <option value="per_watt">Per contracted DC watt (billable at close)</option>
               <option value="percent_of_contract">Percent of contract value</option>
               <option value="flat_fee">Flat fee per deal</option>
             </Select>
           </Field>
+          {cur.pricingModel === 'per_installed_watt' && (
+            <>
+              <Field label="Delivery rate (USD per watt)" hint="Leave empty until Solcertain confirms it; the floor is used as a minimum"><Input inputMode="decimal" value={cur.rate} onChange={(e) => setV({ ...cur, rate: e.target.value })} /></Field>
+              <Field label="Floor (USD per watt)"><Input inputMode="decimal" value={cur.minRate} onChange={(e) => setV({ ...cur, minRate: e.target.value })} /></Field>
+              <Field label="Eligible from (W)"><Input inputMode="numeric" value={cur.eligibleMinWatts} onChange={(e) => setV({ ...cur, eligibleMinWatts: e.target.value })} /></Field>
+              <Field label="Eligible to (W)"><Input inputMode="numeric" value={cur.eligibleMaxWatts} onChange={(e) => setV({ ...cur, eligibleMaxWatts: e.target.value })} /></Field>
+            </>
+          )}
           {(cur.pricingModel === 'per_watt' || cur.pricingModel === 'percent_of_contract') && (
             <Field label={cur.pricingModel === 'per_watt' ? 'USD per watt' : 'Rate (0.05 = 5%)'} className={cn('col-span-2')}><Input inputMode="decimal" value={cur.rate} onChange={(e) => setV({ ...cur, rate: e.target.value })} /></Field>
           )}

@@ -9,7 +9,8 @@ import { toast } from 'sonner';
 import { ActionDialog, OwnerSelect } from '@/components/crm/dialogs';
 import { PartnerSubmissions } from '@/components/crm/partner-submissions';
 import { PageHeader } from '@/components/ui/layout';
-import { Banner, Button, Card, DefList, EmptyState, Field, Skeleton, StagePill } from '@/components/ui/primitives';
+import { Dialog } from '@/components/ui/overlays';
+import { Banner, Button, Card, DefList, EmptyState, Field, Input, Skeleton, StagePill } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { address, dateTime, kw, money, titleCase } from '@/lib/format';
@@ -22,6 +23,12 @@ export default function ProjectPage() {
   const { data: p, refetch, error } = useQuery({ queryKey: ['project', id], queryFn: () => api<any>(`/projects/${id}`) });
   const { data: stages } = useProjectStages();
   const [install, setInstall] = useState(false);
+  const [installedKw, setInstalledKw] = useState('');
+  const [wattsEdit, setWattsEdit] = useState(false);
+  const saveWatts = useAction(() => api(`/projects/${id}`, { method: 'PATCH', body: { installedSystemWatts: Math.round(Number(installedKw) * 1000) } }), {
+    success: 'Installed size updated — RevShare recalculated',
+    onSuccess: () => { setWattsEdit(false); void refetch(); },
+  });
   const move = useAction((stageId: string) => api(`/projects/${id}/transition`, { body: { stageId } }), { success: 'Project stage updated', onSuccess: () => void refetch() });
   const setCoordinator = useAction((coordinatorId: string) => api(`/projects/${id}`, { method: 'PATCH', body: { coordinatorId: coordinatorId || null } }), { success: 'Coordinator updated', onSuccess: () => void refetch() });
   if (error) return <EmptyState title="Project unavailable" description={(error as Error).message} />;
@@ -79,7 +86,9 @@ export default function ProjectPage() {
               <Field label="Coordinator">
                 <OwnerSelect value={p.coordinatorId ?? ''} onChange={(v) => setCoordinator.mutate(v)} label="Coordinator" />
               </Field>
-              <DefList items={[['Installed', dateTime(p.installedAt)], ['PTO', dateTime(p.ptoAt)], ['Completed', dateTime(p.completedAt)], ['HOA required', p.hoaRequired === null ? 'Unknown' : p.hoaRequired ? 'Yes' : 'No']]} />
+              <DefList items={[['Installed', dateTime(p.installedAt)],
+                p.installedAt && ['Installed size', <span key="w" className="flex items-center gap-2 tabular">{kw(p.installedSystemWatts)}{p.contract?.system_size_watts && p.installedSystemWatts !== p.contract.system_size_watts && <span className="text-xs text-warn">contract {kw(p.contract.system_size_watts)}</span>}{can('projects.write') && <button className="text-xs text-ink-3 hover:text-ink" onClick={() => { setInstalledKw(String((p.installedSystemWatts ?? 0) / 1000)); setWattsEdit(true); }}>Correct</button>}</span>],
+                ['PTO', dateTime(p.ptoAt)], ['Completed', dateTime(p.completedAt)], ['HOA required', p.hoaRequired === null ? 'Unknown' : p.hoaRequired ? 'Yes' : 'No']]} />
             </div>
           </Card>
         </div>
@@ -88,15 +97,23 @@ export default function ProjectPage() {
         open={install}
         onOpenChange={setInstall}
         title="Confirm installation"
-        description="Record the actual installation date. This is audited, cannot be changed later, and notifies Solcertain for attributed deals (installed event — never a second closed_won)."
+        description="Record the actual installation date and as-built size. Solcertain bills on installed watts, so confirm the final DC size. This is audited and notifies Solcertain for attributed deals (installed event — never a second closed_won)."
         confirmLabel="Confirm installation"
         dateLabel="Installed at"
         onConfirm={async ({ date }) => {
-          await api(`/projects/${id}/confirm-installation`, { body: { installedAt: date }, headers: { 'Idempotency-Key': `install-${id}` } });
+          const kwVal = installedKw || (p.contract?.system_size_watts ? String(p.contract.system_size_watts / 1000) : '');
+          await api(`/projects/${id}/confirm-installation`, { body: { installedAt: date, installedSystemWatts: kwVal ? Math.round(Number(kwVal) * 1000) : undefined }, headers: { 'Idempotency-Key': `install-${id}` } });
           toast.success('Installation confirmed');
           void refetch();
         }}
-      />
+      >
+        <Field label="Installed DC size (kW)" hint={p.contract?.system_size_watts ? `Contracted ${kw(p.contract.system_size_watts)} — change only if the as-built size differs` : 'Final as-built DC size'}>
+          <Input inputMode="decimal" value={installedKw || (p.contract?.system_size_watts ? String(p.contract.system_size_watts / 1000) : '')} onChange={(e) => setInstalledKw(e.target.value)} />
+        </Field>
+      </ActionDialog>
+      <Dialog open={wattsEdit} onOpenChange={setWattsEdit} title="Correct installed size" description="Solcertain's RevShare follows installed watts until invoicing; a change after an invoice is flagged for an adjustment on the next statement." footer={<Button variant="primary" disabled={!(Number(installedKw) > 0)} loading={saveWatts.isPending} onClick={() => saveWatts.mutate()}>Save</Button>}>
+        <Field label="Installed DC size (kW)" hint={installedKw ? `${Math.round(Number(installedKw) * 1000).toLocaleString()} W DC` : undefined}><Input inputMode="decimal" value={installedKw} onChange={(e) => setInstalledKw(e.target.value)} /></Field>
+      </Dialog>
     </>
   );
 }
