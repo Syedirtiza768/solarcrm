@@ -73,7 +73,8 @@ test('Tenant isolation — another tenant cannot open this tenant’s records', 
   const a = await browser.newPage();
   await login(a);
   await a.goto('/opportunities?view=table');
-  await a.getByRole('row').nth(1).click();
+  // wait for real data (not loading skeleton rows) before opening a record
+  await a.getByRole('row').filter({ hasText: /CRM-\d+/ }).first().click();
   await expect(a).toHaveURL(/\/opportunities\/[0-9a-f-]{36}$/);
   const dealUrl = a.url();
 

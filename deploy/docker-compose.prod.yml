@@ -1,0 +1,76 @@
+# Single-host production stack for small instances (see docs/08-operations.md → "Single-host deployment").
+# Only the web container is published, and only on loopback; nginx terminates TLS in front of it.
+# Images are prebuilt (deploy/deploy.sh builds linux/arm64 or amd64 and loads them on the host).
+name: solaros
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: solaros
+      POSTGRES_DB: solaros
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40", "-c", "work_mem=4MB", "-c", "effective_cache_size=192MB"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U solaros"], interval: 10s, retries: 20 }
+    mem_limit: 256m
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # BullMQ requires noeviction; Redis is non-authoritative (events live in Postgres)
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 10s, retries: 20 }
+    mem_limit: 96m
+    logging: *logging
+
+  # DEVELOPMENT/EVALUATION ONLY: local Solcertain stand-in, reachable only on the internal network.
+  # Remove once the Solcertain sandbox URL + key are configured in the UI.
+  mock-solcertain:
+    image: solaros/mock-solcertain:latest
+    restart: unless-stopped
+    mem_limit: 64m
+    logging: *logging
+
+  api:
+    image: solaros/api:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://solaros:${POSTGRES_PASSWORD}@postgres:5432/solaros
+      REDIS_URL: redis://redis:6379
+      SOLCERTAIN_MOCK_URL: http://mock-solcertain:4100/v1/partner/revshare/events
+      RUN_WORKER_IN_API: "true"
+      MIGRATE_ON_START: "true"
+      TRUST_PROXY_HOPS: "2"
+      DB_POOL_MAX: "10"
+      NODE_OPTIONS: --max-old-space-size=320
+    volumes: [storage:/app/storage]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    mem_limit: 512m
+    logging: *logging
+
+  web:
+    image: solaros/web:latest
+    restart: unless-stopped
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+    ports: ["127.0.0.1:${WEB_PORT:-3100}:3000"]
+    depends_on: [api]
+    mem_limit: 384m
+    logging: *logging
+
+volumes:
+  pgdata:
+  redisdata:
+  storage:

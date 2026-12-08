@@ -19,6 +19,9 @@ ENV NODE_ENV=production \
     MIGRATE_ON_START=false
 WORKDIR /app
 COPY --from=build --chown=node:node /prod/api ./
+# writable location for the local attachment driver (mount a volume here)
+RUN mkdir -p /app/storage && chown node:node /app/storage
+ENV LOCAL_STORAGE_DIR=/app/storage
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

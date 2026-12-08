@@ -153,3 +153,19 @@ gateway / static-IP proxy and give them that address. Only the worker calls Solc
   dead-letters.
 * Recommended alerts: any `dead_letter` event; `retry_scheduled` events older than 1 h; connection
   health `failing`; API 5xx rate; Postgres replication/backup failures.
+
+## Single-host deployment (small VM, existing nginx)
+
+`deploy/` contains the setup used for `solarcrm.gbcenxi.com`:
+
+* `deploy/docker-compose.prod.yml` — postgres, redis, api (worker in-process, migrations on start),
+  web (published on `127.0.0.1:3100` only) and the internal-only mock Solcertain receiver, all memory-capped.
+* `deploy/nginx-solarcrm.conf` — reverse proxy (SSE-aware, overwrites `X-Forwarded-For`); TLS is added by
+  `sudo certbot --nginx -d solarcrm.gbcenxi.com --redirect`.
+* Images are cross-built locally (`docker buildx build --platform linux/arm64 …`) and loaded on the host with
+  `docker save | ssh … docker load`, so builds never compete for memory with apps already on the server.
+* Secrets live only in `/opt/solaros/.env` (root, 0600) and were generated on the host; initial seeded
+  credentials are in `/opt/solaros/INITIAL_CREDENTIALS.txt`.
+
+Update: rebuild images, load them, then `cd /opt/solaros && sudo docker compose up -d` (migrations run on start).
+Backup: `sudo docker compose -f /opt/solaros/docker-compose.yml exec -T postgres pg_dump -U solaros -Fc solaros > solaros-$(date +%F).dump`.
