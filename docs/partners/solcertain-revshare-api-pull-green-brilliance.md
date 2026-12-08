@@ -1,11 +1,13 @@
 # RevShare Integration — Green Brilliance (API pull)
 
-Prepared for Solcertain · December 2026
+Prepared for Solcertain · December 2026 · v2 (updated for the terms confirmed by Solcertain)
 
 Green Brilliance will report RevShare deals using **Option 2 — API pull** from your Custom CRM Integration
 Spec (§4). We expose a read-only REST endpoint that returns our Solcertain-attributed Closed Won deals using
-the field names from your spec. We are happy to move to webhook push (Option 1) once your partner endpoint
-and key are available.
+the field names from your spec, plus the reconciliation fields you asked for (`solcertain_lead_id`,
+installed watts and installation date). We also accept your inbound lead deliveries by JSON POST (see
+**Inbound leads** below). We are happy to move to webhook push (Option 1) once your partner endpoint and key
+are available.
 
 ## Getting started (spec §8)
 
@@ -60,12 +62,17 @@ results whenever it changes — for example when installation is confirmed or it
   "data": [
     {
       "deal_id": "GB-10001",
+      "deal_name": "Doe residence 8.4 kW",
       "lead_id": "lp_9f3e21",
-      "stage": "closed_won",
+      "solcertain_lead_id": "lp_9f3e21",
+      "stage": "installed",
       "system_size_watts": 8400,
+      "installed_watts": 8000,
+      "solcertain_system_watts": 8000,
       "contract_value_usd": 28500.00,
       "closed_at": "2026-12-03T14:22:00Z",
-      "installed_at": null,
+      "installed_at": "2027-01-20T16:00:00Z",
+      "installation_confirmed_at": "2027-01-20T16:00:00Z",
       "cancelled_at": null,
       "customer_name": "Jane Doe",
       "customer_zip": "32607",
@@ -83,19 +90,68 @@ Our field names match your spec exactly; no translation is needed.
 | Spec field | Our field | Notes |
 | --- | --- | --- |
 | `deal_id` | `deal_id` | Stable internal deal ID that never changes (format `GB-<number>`) |
+| — | `deal_name` | Additional: our deal name, for your records |
 | `lead_id` | `lead_id` | The lead ID Solcertain delivered, preserved unchanged |
+| — | `solcertain_lead_id` | Same value as `lead_id`, under the name used for invoice reconciliation |
 | `stage` | `stage` | Current state: `cancelled` if `cancelled_at` is set, otherwise `installed` if `installed_at` is set, otherwise `closed_won` |
 | `system_size_watts` | `system_size_watts` | Integer DC watts from the signed contract |
+| — | `installed_watts` | Integer DC watts actually installed; `null` until installation is confirmed. If corrected later, the deal reappears in `updated_since` results |
+| — | `solcertain_system_watts` | `installed_watts` once installed, otherwise the contracted size — the value to bill on |
 | `contract_value_usd` | `contract_value_usd` | Signed contract value before financing fees |
 | `closed_at` | `closed_at` | Time the deal first entered Closed Won; never changes, even if the deal is later reopened |
 | `installed_at` | `installed_at` | `null` until installation is confirmed |
-| — | `cancelled_at` | Additional: cancellation time, so you can apply the 90-day clawback window against `closed_at` |
+| — | `installation_confirmed_at` | Same as `installed_at`; the billable date under the per-installed-watt terms |
+| — | `cancelled_at` | Additional: cancellation time. `null` again if a cancelled deal is reinstated |
 | `customer_name` | `customer_name` | First + last name |
 | `customer_zip` | `customer_zip` | 5-digit US ZIP as a string (leading zeros kept) |
 | — | `updated_at` | Additional: last change time, for incremental sync |
 
 Only the fields above are returned. No SSN, date of birth, financing application details, financial data
 beyond contract value, or utility account numbers are ever included.
+
+## Inbound leads (Solcertain → Green Brilliance)
+
+Deliver each lead as its own JSON POST:
+
+```
+POST https://solarcrm.gbcenxi.com/api/v1/inbound/{CONNECTION_ID}/leads
+Authorization: Bearer <inbound secret>
+Content-Type: application/json
+```
+
+The connection ID and inbound secret are shared with you separately through a secure channel.
+
+| Your field | Required | Notes |
+| --- | --- | --- |
+| `lead_id` (or `lp_lead_id`) | Yes | Stored unchanged and returned to you as `lead_id` / `solcertain_lead_id` |
+| `first_name`, `last_name` | `first_name` yes | |
+| `email`, `phone` | | Phone in any common US format |
+| `address` (or `street`), `city`, `state`, `zip` | | |
+| `homeowner` | | `true`/`false`/`yes`/`no` |
+| `roof_shade` | | e.g. `none`, `partial`, `heavy` |
+| `monthly_electric_bill`, `utility` | | |
+| `trustedform_cert_url` | | Kept as consent evidence |
+| `consent_timestamp`, `consent_text` | | Recorded in our consent ledger |
+| `created_at` | | When the lead was generated |
+
+Responses:
+
+| Status | Body | Meaning |
+| --- | --- | --- |
+| 200 | `{"received": true, "accepted": true, "duplicate": false, "status": "accepted", "lead_id": "..."}` | New lead created |
+| 200 | `{"received": true, "accepted": false, "duplicate": true, "status": "duplicate", "lead_id": "..."}` | That `lead_id` was already received; nothing changed (safe to retry) |
+| 401 | error JSON | Missing or wrong secret |
+| 422 | error JSON listing the missing fields | Rejected — please fix and resend |
+
+## RevShare terms as configured in our CRM
+
+* Commission = **Delivery Rate ($/W) × installed watts**, with a **$0.10/W floor**.
+* Eligible systems: **2,000 – 30,000 W** installed; outside that range we record $0.00 and flag the deal.
+* Billable when installation is confirmed (`installation_confirmed_at`); contract value is not used.
+* Cancellation window: **90 calendar days from installation confirmation** (US Eastern).
+* Reinstated cancellations become billable again; installed-watt corrections follow the installed size until
+  invoiced and are flagged as adjustments afterwards.
+* Monthly invoices are reconciled on `solcertain_lead_id` + installed watts.
 
 ## Errors
 
@@ -118,17 +174,8 @@ Errors return JSON in the form `{"error": {"code": "...", "message": "..."}, "re
 3. Poll the endpoint and confirm receipt, parsing and matching on your side.
 4. Tell us how you would like the test deals handled afterwards, and we will treat the integration as live.
 
-## Questions we would like to confirm
+## Open item
 
-* **Inbound leads:** how you will deliver leads to us (webhook format, fields, authentication), so your
-  `lead_id` is captured automatically.
-* **RevShare pricing:** the formula (per watt, percentage of contract value, or flat fee), so our reconciliation
-  matches your invoices.
-* **90-day window:** whether it means 90 × 24 hours from `closed_at` or 90 calendar days.
-* **Duplicate leads:** your attribution rule when another provider supplied the same homeowner.
-* **Changes after close:** how contract amendments (system size or value) and reinstated cancellations should be
-  handled.
-* **Invoices:** format and timing, for reconciliation.
-* **Webhook push:** when your partner endpoint and key will be available, if you would prefer push.
+* **Delivery Rate:** the $/W rate to apply above the $0.10 floor, so our reconciliation matches your invoices.
 
 **Contact:** Irtiza Hassan — irtiza@greenbrilliance.com
