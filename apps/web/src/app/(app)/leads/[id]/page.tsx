@@ -78,7 +78,7 @@ export default function LeadPage() {
           </>
         }
       />
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[1fr_380px] lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto max-lg:auto-rows-max lg:grid-cols-[1fr_380px] lg:overflow-hidden">
         <div className="min-h-0 bg-surface lg:overflow-y-auto">
           {missingId && (
             <div className="p-4 pb-0">

@@ -36,7 +36,7 @@ export default function ProjectPage() {
         subtitle={address(p.property)}
         actions={!p.installedAt && !cancelled && can('projects.confirm_installation') && <Button variant="accent" icon={<Wrench className="size-3.5" />} onClick={() => setInstall(true)}>Confirm installation</Button>}
       />
-      <div className="grid flex-1 gap-3 overflow-y-auto p-4 lg:grid-cols-[1fr_380px]">
+      <div className="grid flex-1 content-start gap-3 overflow-y-auto p-3 md:p-4 lg:grid-cols-[1fr_380px]">
         <div className="flex flex-col gap-3">
           {cancelled && <Banner tone="bad" title={`Cancelled ${dateTime(p.cancelledAt)}`}>{p.cancellationReason}</Banner>}
           <Card title="Lifecycle" padded={false}>

@@ -8,13 +8,13 @@ import { cn } from '@/lib/cn';
 export function PageHeader({ title, subtitle, actions, breadcrumb, children }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; breadcrumb?: ReactNode; children?: ReactNode }) {
   return (
     <div className="shrink-0 border-b border-line bg-surface">
-      <div className="flex min-h-12 items-center justify-between gap-4 px-5 py-2">
+      <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 md:px-5">
         <div className="min-w-0">
           {breadcrumb && <div className="mb-0.5 text-xs text-ink-3">{breadcrumb}</div>}
           <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ink">{title}</h1>
           {subtitle && <div className="truncate text-xs text-ink-3">{subtitle}</div>}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
+        {actions && <div className="flex flex-wrap items-center gap-1.5">{actions}</div>}
       </div>
       {children}
     </div>
@@ -24,7 +24,7 @@ export function PageHeader({ title, subtitle, actions, breadcrumb, children }: {
 /** Filter/search row under a page header. */
 export function Toolbar({ children, right }: { children?: ReactNode; right?: ReactNode }) {
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-5 py-2">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2 md:px-5">
       <div className="flex flex-1 flex-wrap items-center gap-2">{children}</div>
       {right && <div className="flex items-center gap-2">{right}</div>}
     </div>
@@ -39,7 +39,7 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', classN
     return () => clearTimeout(t);
   }, [local]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className={cn('relative w-64', className)}>
+    <div className={cn('relative w-full sm:w-64', className)}>
       <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-ink-4" />
       <input
         value={local}
@@ -87,7 +87,7 @@ export function FilterSelect({ value, onChange, children, label }: { value: stri
 export function Tabs({ value, onValueChange, tabs, children }: { value: string; onValueChange: (v: string) => void; tabs: Array<{ value: string; label: ReactNode; count?: number }>; children: ReactNode }) {
   return (
     <TabsPrimitive.Root value={value} onValueChange={onValueChange} className="flex min-h-0 flex-1 flex-col">
-      <TabsPrimitive.List className="flex shrink-0 gap-4 border-b border-line bg-surface px-5">
+      <TabsPrimitive.List className="flex shrink-0 gap-4 overflow-x-auto border-b border-line bg-surface px-3 md:px-5">
         {tabs.map((t) => (
           <TabsPrimitive.Trigger
             key={t.value}

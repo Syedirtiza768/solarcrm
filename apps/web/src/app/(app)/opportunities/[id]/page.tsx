@@ -103,7 +103,7 @@ export default function OpportunityPage() {
         </div>
       </PageHeader>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[1fr_400px] lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto max-lg:auto-rows-max lg:grid-cols-[1fr_400px] lg:overflow-hidden">
         <div className="flex min-h-0 flex-col gap-3 p-4 lg:overflow-y-auto">
           {d.integrationStatus === 'needs_correction' && (
             <Banner tone="warn" title="Partner submission blocked">This deal is Solcertain-attributed but required data is missing. Fix the items listed under Partner submissions, then Revalidate.</Banner>

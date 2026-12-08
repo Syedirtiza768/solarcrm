@@ -45,7 +45,7 @@ export default function PropertyPage() {
         subtitle={[p.city, p.state, p.zip].filter(Boolean).join(', ')}
         actions={can('properties.write') && <Button variant="primary" icon={<Pencil className="size-3.5" />} onClick={() => setEdit(true)}>Edit</Button>}
       />
-      <div className="grid flex-1 gap-3 overflow-y-auto p-4 lg:grid-cols-3">
+      <div className="grid flex-1 content-start gap-3 overflow-y-auto p-3 md:p-4 lg:grid-cols-3">
         <Card title="Location">
           <DefList items={[['Street', p.street], ['Unit', p.unit], ['City', p.city], ['State', p.state], ['ZIP', <span key="z" className="font-mono">{p.zip}</span>], ['County', p.county], ['Coordinates', p.latitude ? `${p.latitude}, ${p.longitude}` : null], ['Territory', p.territory?.name]]} />
         </Card>

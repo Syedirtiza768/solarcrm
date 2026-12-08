@@ -1,11 +1,12 @@
 'use client';
 
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, ChevronsUpDown, KeyRound, LogOut, Search, Sun } from 'lucide-react';
+import { Bell, ChevronsUpDown, KeyRound, LogOut, Menu as MenuIcon, Search, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Menu } from '@/components/ui/overlays';
 import { Avatar, Kbd, Skeleton } from '@/components/ui/primitives';
@@ -16,14 +17,14 @@ import { SessionProvider, useLogout, useSession, useUi } from '@/lib/session';
 import { CommandPalette } from './command-palette';
 import { NAV } from './nav';
 
-function Sidebar() {
+function Sidebar({ className }: { className?: string }) {
   const { me, can } = useSession();
   const pathname = usePathname();
   const logout = useLogout();
   const router = useRouter();
   const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`));
   return (
-    <aside className="flex h-full w-[232px] shrink-0 flex-col border-r border-line bg-subtle/60">
+    <aside className={cn('flex h-full w-[232px] shrink-0 flex-col border-r border-line bg-subtle/60', className)}>
       <div className="flex h-12 items-center gap-2 px-3">
         <span className="flex size-6 items-center justify-center rounded-md bg-ink text-accent">
           <Sun className="size-3.5" />
@@ -153,9 +154,14 @@ function useRealtime() {
           /* heartbeat */
         }
       };
-      es.onerror = () => {
+      es.onerror = async () => {
         es?.close();
-        retry = setTimeout(connect, 10_000);
+        // EventSource can't see the status code; check the session before reconnecting so an
+        // expired session doesn't retry forever (the next API call redirects to sign-in).
+        const alive = await fetch('/api/v1/auth/me', { credentials: 'same-origin' })
+          .then(async (r) => r.ok || (r.status === 401 && (await fetch('/api/v1/auth/refresh', { method: 'POST', credentials: 'same-origin' })).ok))
+          .catch(() => true);
+        if (alive) retry = setTimeout(connect, 10_000);
       };
     };
     connect();
@@ -199,16 +205,32 @@ function ShellInner({ children }: { children: ReactNode }) {
   useRealtime();
   useShortcuts();
   const setOpen = useUi((s) => s.setPaletteOpen);
+  const [navOpen, setNavOpen] = useState(false);
+  const pathname = usePathname();
+  useEffect(() => setNavOpen(false), [pathname]);
   return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar />
+    // h-dvh: iOS Safari's 100vh includes the area under the URL bar
+    <div className="flex h-dvh overflow-hidden">
+      <Sidebar className="hidden md:flex" />
+      {/* phones / small tablets: sidebar as a slide-out drawer */}
+      <DialogPrimitive.Root open={navOpen} onOpenChange={setNavOpen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-ink/30 data-[state=open]:animate-fade-in md:hidden" />
+          <DialogPrimitive.Content className="fixed inset-y-0 left-0 z-50 flex max-w-[85vw] bg-canvas shadow-pop data-[state=open]:animate-fade-in md:hidden" aria-describedby={undefined}>
+            <DialogPrimitive.Title className="sr-only">Navigation</DialogPrimitive.Title>
+            <Sidebar className="w-[260px] max-w-[85vw] border-r-0" />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-3">
-          <button onClick={() => setOpen(true)} className="flex h-7 w-[360px] max-w-[50vw] items-center gap-2 rounded-md border border-line bg-subtle px-2 text-sm text-ink-4 hover:border-line-strong">
-            <Search className="size-3.5" />
-            <span className="flex-1 text-left">Search contacts, deals, lead IDs…</span>
-            <Kbd>Ctrl</Kbd>
-            <Kbd>K</Kbd>
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-2 md:h-10 md:gap-3 md:px-3">
+          <button onClick={() => setNavOpen(true)} className="flex size-8 shrink-0 items-center justify-center rounded-md text-ink-2 hover:bg-muted md:hidden" aria-label="Open navigation">
+            <MenuIcon className="size-5" />
+          </button>
+          <button onClick={() => setOpen(true)} className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md border border-line bg-subtle px-2 text-sm text-ink-4 hover:border-line-strong md:h-7 md:w-[360px] md:max-w-[50vw] md:flex-none">
+            <Search className="size-3.5 shrink-0" />
+            <span className="flex-1 truncate text-left"><span className="md:hidden">Search…</span><span className="hidden md:inline">Search contacts, deals, lead IDs…</span></span>
+            <span className="hidden items-center gap-1 md:flex"><Kbd>Ctrl</Kbd><Kbd>K</Kbd></span>
           </button>
           <Notifications />
         </div>

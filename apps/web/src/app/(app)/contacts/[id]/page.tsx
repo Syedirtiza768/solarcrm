@@ -46,7 +46,7 @@ export default function ContactPage() {
           </>
         }
       />
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[320px_1fr_360px] lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto max-lg:auto-rows-max lg:grid-cols-[320px_1fr_360px] lg:overflow-hidden">
         {/* Left: identity */}
         <div className="flex flex-col gap-3 border-r border-line bg-surface p-4 lg:overflow-y-auto">
           <DefList

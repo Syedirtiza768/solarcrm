@@ -117,7 +117,7 @@ function Overview() {
         </FilterSelect>
       </Toolbar>
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[1400px] flex-col gap-4 p-5">
+        <div className="mx-auto flex max-w-[1400px] flex-col gap-4 p-3 md:p-5">
           {d?.current.integrationFailures > 0 && can('integrations.read') && (
             <Banner tone="warn" title={`${d.current.integrationFailures} partner submission${d.current.integrationFailures === 1 ? ' needs' : 's need'} attention`} action={<Link href="/settings/integrations/solcertain?status=blocked,dead_letter,retry_scheduled" className="text-sm font-medium underline-offset-2 hover:underline">Review</Link>}>
               Blocked or failing Solcertain events are held safely and will not be lost. Correct the data or retry from the integration page.
