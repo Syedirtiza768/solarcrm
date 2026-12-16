@@ -1,6 +1,6 @@
 # RevShare Integration — Green Brilliance (API pull)
 
-Prepared for Solcertain · December 2026 · v2 (updated for the terms confirmed by Solcertain)
+Prepared for Solcertain · December 2026 · v3 (updated for the terms confirmed by Solcertain)
 
 Green Brilliance will report RevShare deals using **Option 2 — API pull** from your Custom CRM Integration
 Spec (§4). We expose a read-only REST endpoint that returns our Solcertain-attributed Closed Won deals using
@@ -124,7 +124,7 @@ The connection ID and inbound secret are shared with you separately through a se
 | Your field | Required | Notes |
 | --- | --- | --- |
 | `lead_id` (or `lp_lead_id`) | Yes | Stored unchanged and returned to you as `lead_id` / `solcertain_lead_id` |
-| `first_name`, `last_name` | `first_name` yes | |
+| `first_name`, `last_name` | `first_name` yes | Send the body flat (top-level fields as named here) |
 | `email`, `phone` | | Phone in any common US format |
 | `address` (or `street`), `city`, `state`, `zip` | | |
 | `homeowner` | | `true`/`false`/`yes`/`no` |
@@ -145,13 +145,15 @@ Responses:
 
 ## RevShare terms as configured in our CRM
 
-* Commission = **Delivery Rate ($/W) × installed watts**, with a **$0.10/W floor**.
+* Commission = **$0.10 × installed watts** (flat rate, no premium above the floor).
 * Eligible systems: **2,000 – 30,000 W** installed; outside that range we record $0.00 and flag the deal.
 * Billable when installation is confirmed (`installation_confirmed_at`); contract value is not used.
-* Cancellation window: **90 calendar days from installation confirmation** (US Eastern).
+* Cancellation window: **90 calendar days from `closed_at`** (US Eastern).
 * Reinstated cancellations become billable again; installed-watt corrections follow the installed size until
   invoiced and are flagged as adjustments afterwards.
-* Monthly invoices are reconciled on `solcertain_lead_id` + installed watts.
+* Monthly invoices are reconciled on `solcertain_lead_id` + installed watts. Payment is by ACH debit
+  (invoice on the 1st, pre-debit notice on the 25th, debit around the 28th) under the signed Partner Program
+  Agreement.
 
 ## Errors
 
@@ -169,13 +171,9 @@ Errors return JSON in the form `{"error": {"code": "...", "message": "..."}, "re
 
 1. Confirm you can authenticate: the endpoint returns HTTP 200 with `{"data": [], "next_cursor": null}` until
    test deals exist.
-2. Send us 3–5 test lead IDs. We will close clearly labelled test deals against them (customer names prefixed
-   "TEST").
+2. POST 3–5 test leads to the inbound endpoint (first names prefixed `TEST-`). We will close and install test
+   deals against them.
 3. Poll the endpoint and confirm receipt, parsing and matching on your side.
 4. Tell us how you would like the test deals handled afterwards, and we will treat the integration as live.
-
-## Open item
-
-* **Delivery Rate:** the $/W rate to apply above the $0.10 floor, so our reconciliation matches your invoices.
 
 **Contact:** Irtiza Hassan — irtiza@greenbrilliance.com
