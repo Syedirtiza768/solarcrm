@@ -185,15 +185,22 @@ function EventSheet({ id, onClose, onChanged }: { id: string; onClose: () => voi
 function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
   const can = useCan();
   const c = o.connection;
-  const [v, setV] = useState({ environment: c.environment, sandboxEndpointUrl: c.sandboxEndpointUrl ?? '', cancellationWindowDays: String(o.settings.cancellationWindowDays), cancellationWindowMode: o.settings.cancellationWindowMode, cancellationWindowAnchor: o.settings.cancellationWindowAnchor ?? 'closed_at' });
+  const [v, setV] = useState({ environment: c.environment, sandboxEndpointUrl: c.sandboxEndpointUrl ?? '', cancellationWindowDays: String(o.settings.cancellationWindowDays), cancellationWindowMode: o.settings.cancellationWindowMode, cancellationWindowAnchor: o.settings.cancellationWindowAnchor ?? 'closed_at',
+    endpointUrl: o.settings.endpointUrl ?? '', authMode: o.settings.authMode ?? 'bearer', signatureHeader: o.settings.signatureHeader ?? 'X-Signature',
+    signatureFormat: o.settings.signatureFormat ?? 'sha256=hex', signatureTimestampHeader: o.settings.signatureTimestampHeader ?? '' });
+  const hmac = v.authMode === 'hmac_sha256';
   const [keyEnv, setKeyEnv] = useState<string | null>(null);
   const [secret, setSecret] = useState('');
   const save = useAction(
-    () => api(`/integrations/connections/${c.id}`, { method: 'PATCH', body: { environment: v.environment, sandboxEndpointUrl: v.sandboxEndpointUrl || null, settings: { cancellationWindowDays: Number(v.cancellationWindowDays), cancellationWindowMode: v.cancellationWindowMode, cancellationWindowAnchor: v.cancellationWindowAnchor } } }),
+    () => api(`/integrations/connections/${c.id}`, { method: 'PATCH', body: { environment: v.environment, sandboxEndpointUrl: v.sandboxEndpointUrl || null, settings: {
+      cancellationWindowDays: Number(v.cancellationWindowDays), cancellationWindowMode: v.cancellationWindowMode, cancellationWindowAnchor: v.cancellationWindowAnchor,
+      endpointUrl: v.endpointUrl.trim() || null, authMode: v.authMode, signatureHeader: v.signatureHeader.trim(), signatureFormat: v.signatureFormat,
+      signatureTimestampHeader: v.signatureTimestampHeader.trim() || null,
+    } } }),
     { success: 'Configuration saved', onSuccess: onSaved },
   );
   const setKey = useAction(() => api(`/integrations/connections/${c.id}/credentials`, { method: 'PUT', body: { environment: keyEnv, kind: 'api_key', secret } }), {
-    success: (r: any) => (r.rotated ? 'API key rotated — previous key deactivated' : 'API key saved'),
+    success: (r: any) => (r.rotated ? `${hmac ? 'Signing secret' : 'API key'} rotated — previous one deactivated` : `${hmac ? 'Signing secret' : 'API key'} saved`),
     onSuccess: () => { setKeyEnv(null); setSecret(''); onSaved(); },
   });
   const editable = can('integrations.manage');
@@ -211,7 +218,9 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
           <Field label="Sandbox endpoint URL" hint="Provided by Solcertain. Must be HTTPS.">
             <Input disabled={!editable} className="font-mono" value={v.sandboxEndpointUrl} onChange={(e) => setV({ ...v, sandboxEndpointUrl: e.target.value })} placeholder="https://sandbox.solcertain.com/v1/partner/revshare/events" />
           </Field>
-          <Field label="Production endpoint"><Input disabled className="font-mono" value="https://api.solcertain.com/v1/partner/revshare/events" /></Field>
+          <Field label="Production endpoint" hint="Leave blank for the server default. Use the partner-specific URL Solcertain gives you, e.g. …/partner/webhooks/custom/<installer>.">
+            <Input disabled={!editable} className="font-mono" value={v.endpointUrl} onChange={(e) => setV({ ...v, endpointUrl: e.target.value })} placeholder="https://api.solcertain.com/v1/partner/revshare/events" />
+          </Field>
           <Field label="Delivery method"><Input disabled value={c.deliveryMethod === 'push' ? 'Webhook push (recommended by the specification)' : titleCase(c.deliveryMethod)} /></Field>
         </div>
       </Card>
@@ -226,12 +235,36 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
           </Field>
           <Field label="Measured from" className="col-span-2">
             <Select disabled={!editable} value={v.cancellationWindowAnchor} onChange={(e) => setV({ ...v, cancellationWindowAnchor: e.target.value })}>
-              <option value="installed_at">Installation confirmed (Solcertain, confirmed Dec 2026)</option>
-              <option value="closed_at">Closed Won (original spec)</option>
+              <option value="closed_at">Closed Won</option>
+              <option value="installed_at">Installation confirmed</option>
             </Select>
           </Field>
           <div className="col-span-2"><Banner tone="info" title="Outside the window the deal is final">Cancellations outside the window are recorded internally only and do not reverse the billable event. With "installation confirmed", a deal cancelled before installation was never billable.</Banner></div>
         </div>
+      </Card>
+      <Card title="Request authentication" className="xl:col-span-2" action={editable && <Button size="xs" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Save</Button>}>
+        <div className="grid gap-3 md:grid-cols-4">
+          <Field label="Method">
+            <Select disabled={!editable} value={v.authMode} onChange={(e) => setV({ ...v, authMode: e.target.value })}>
+              <option value="bearer">Bearer API key</option>
+              <option value="hmac_sha256">HMAC-SHA256 signature</option>
+            </Select>
+          </Field>
+          {hmac && (
+            <>
+              <Field label="Signature header"><Input disabled={!editable} className="font-mono" value={v.signatureHeader} onChange={(e) => setV({ ...v, signatureHeader: e.target.value })} /></Field>
+              <Field label="Signature format">
+                <Select disabled={!editable} value={v.signatureFormat} onChange={(e) => setV({ ...v, signatureFormat: e.target.value })}>
+                  <option value="sha256=hex">sha256=&lt;hex&gt;</option>
+                  <option value="hex">&lt;hex&gt;</option>
+                  <option value="base64">&lt;base64&gt;</option>
+                </Select>
+              </Field>
+              <Field label="Timestamp header" hint="Optional. When set, the signed string is “timestamp.body”."><Input disabled={!editable} className="font-mono" value={v.signatureTimestampHeader} onChange={(e) => setV({ ...v, signatureTimestampHeader: e.target.value })} placeholder="none" /></Field>
+            </>
+          )}
+        </div>
+        <div className="mt-3 text-xs text-ink-4">{hmac ? 'Each request body is signed with the secret stored below; no bearer token is sent. Set these to match the partner’s webhook spec exactly.' : 'The key stored below is sent as Authorization: Bearer <key>.'}</div>
       </Card>
       <Card title="Credentials" padded={false} className="xl:col-span-2">
         <table className="w-full text-sm">
@@ -240,7 +273,7 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
             {o.credentials.filter((k: any) => k.kind === 'api_key').map((k: any) => (
               <tr key={k.id} className={cn('border-t border-line', !k.isActive && 'text-ink-4')}>
                 <td className="px-3.5 py-2">{k.environment}</td>
-                <td className="px-2 py-2">API key</td>
+                <td className="px-2 py-2">{hmac ? 'Signing secret' : 'API key'}</td>
                 <td className="px-2 py-2 font-mono">{k.masked}</td>
                 <td className="px-2 py-2">{k.isActive ? <Badge tone="ok">Active</Badge> : <Badge tone="outline">Rotated {relative(k.revokedAt)}</Badge>}</td>
                 <td className="px-2 py-2">{dateTime(k.createdAt)}</td>
@@ -253,15 +286,15 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
           <div className="flex gap-2 border-t border-line px-3.5 py-2.5">
             {['mock', 'sandbox', 'production'].map((env) => (
               <Button key={env} size="xs" icon={<KeyRound className="size-3" />} disabled={env === 'production' && !o.productionAllowedOnServer} onClick={() => setKeyEnv(env)}>
-                {o.credentials.some((k: any) => k.environment === env && k.kind === 'api_key' && k.isActive) ? `Rotate ${env} key` : `Set ${env} key`}
+                {o.credentials.some((k: any) => k.environment === env && k.kind === 'api_key' && k.isActive) ? `Rotate ${env} ${hmac ? 'secret' : 'key'}` : `Set ${env} ${hmac ? 'secret' : 'key'}`}
               </Button>
             ))}
           </div>
         )}
         <div className="border-t border-line px-3.5 py-2 text-xs text-ink-4">Keys are encrypted at rest (AES-256-GCM) and never returned to the browser, logs or exports. Only the last four characters are displayed.</div>
       </Card>
-      <Dialog open={!!keyEnv} onOpenChange={(o2) => !o2 && setKeyEnv(null)} title={`Set ${keyEnv} API key`} description="Paste the partner API key. The previous key for this environment is deactivated immediately." footer={<Button variant="primary" disabled={secret.length < 8} loading={setKey.isPending} onClick={() => setKey.mutate()}>Save key</Button>}>
-        <Field label="API key"><Input type="password" autoComplete="off" className="font-mono" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
+      <Dialog open={!!keyEnv} onOpenChange={(o2) => !o2 && setKeyEnv(null)} title={`Set ${keyEnv} ${hmac ? 'signing secret' : 'API key'}`} description={`Paste the partner ${hmac ? 'signing secret' : 'API key'}. The previous one for this environment is deactivated immediately.`} footer={<Button variant="primary" disabled={secret.length < 8} loading={setKey.isPending} onClick={() => setKey.mutate()}>Save</Button>}>
+        <Field label={hmac ? 'Signing secret' : 'API key'}><Input type="password" autoComplete="off" className="font-mono" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
       </Dialog>
     </div>
   );

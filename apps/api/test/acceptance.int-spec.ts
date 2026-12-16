@@ -553,3 +553,29 @@ describe('Per-installed-watt RevShare (Solcertain terms, Dec 2026)', () => {
     await integ.patch('/api/v1/integrations/connections/solcertain').send({ deliveryMethod: 'push' });
   });
 });
+
+describe('HMAC-signed push delivery', () => {
+  afterAll(async () => {
+    await integ.patch('/api/v1/integrations/connections/solcertain').send({ settings: { authMode: 'bearer', signatureTimestampHeader: null } });
+  });
+
+  it('rejects unsafe signing settings', async () => {
+    const r = await integ.patch('/api/v1/integrations/connections/solcertain').send({ settings: { authMode: 'hmac_sha256', signatureHeader: 'Authorization' } });
+    expect(r.status).toBe(400);
+    expect(r.body.error.code).toBe('invalid_settings');
+  });
+
+  it('signs each event with the stored secret instead of sending a bearer token', async () => {
+    const p = await integ.patch('/api/v1/integrations/connections/solcertain').send({ settings: { authMode: 'hmac_sha256', signatureHeader: 'X-Signature', signatureFormat: 'sha256=hex', signatureTimestampHeader: 'X-Timestamp' } });
+    expect(p.status).toBe(200);
+    const { dealId, deal } = await closedDeal({ externalId: 'lp_signed_1' });
+    await drain();
+    const [evt] = await eventsFor(dealId);
+    expect(evt.status).toBe('delivered');
+    expect(mock.events.get(`${deal.reference}|closed_won`).auth).toBe('hmac');
+    const [attempt] = await ds.query(`SELECT request_headers FROM integration_delivery_attempts WHERE event_id = $1`, [evt.id]);
+    expect(attempt.request_headers.Authorization).toBeUndefined();
+    expect(attempt.request_headers['X-Signature']).toMatch(/^sha256=[0-9a-f]{64}$/);
+    expect(attempt.request_headers['X-Timestamp']).toMatch(/^\d{10}$/);
+  });
+});

@@ -21,6 +21,20 @@ Solcertain provides them. Until then the connection runs in **mock** mode agains
 event IDs start with `mock_evt_`. Mock acknowledgements never count as partner confirmations
 in reconciliation.
 
+### Request authentication options
+
+Configured per connection (Settings → Integrations → Solcertain → Request authentication):
+
+| `authMode` | What is sent |
+| --- | --- |
+| `bearer` (default) | `Authorization: Bearer <stored key>` |
+| `hmac_sha256` | No bearer token. `signatureHeader` (default `X-Signature`) carries HMAC-SHA256 of the exact request body, keyed with the stored secret, as `sha256=<hex>`, `<hex>` or `<base64>` (`signatureFormat`). If `signatureTimestampHeader` is set, that header carries Unix seconds and the signed string is `<timestamp>.<body>`. |
+
+`endpointUrl` overrides the server's production URL for partner-specific webhooks
+(e.g. `https://api.verifiedsubmission.com/partner/webhooks/custom/green-brilliance`). Production delivery still
+requires `SOLCERTAIN_ALLOW_PRODUCTION=true` on the server and an active production secret. Delivery logs store the
+signature headers but never the secret.
+
 ## Field-level mapping
 
 | Spec field | Type | Source in CRM | Rules |

@@ -14,6 +14,8 @@ export interface DeliveryTarget {
   url: string;
   /** set when delivery must not be attempted (missing credentials, production locked, ...) */
   configError?: string;
+  /** provider-specific request authentication settings (e.g. bearer vs HMAC signing) */
+  auth?: Record<string, any>;
 }
 
 export interface DeliveryResult {

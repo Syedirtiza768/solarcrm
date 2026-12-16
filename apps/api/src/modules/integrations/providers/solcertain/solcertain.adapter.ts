@@ -1,3 +1,4 @@
+import { authHeaders, PUSH_AUTH_DEFAULTS, validatePushAuthSettings } from './solcertain.signing';
 import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { EntityManager } from 'typeorm';
@@ -27,7 +28,7 @@ export class SolcertainAdapter implements ProviderAdapter {
   ) {}
 
   defaultSettings() {
-    return { cancellationWindowDays: 90, cancellationWindowMode: 'elapsed', cancellationWindowAnchor: 'closed_at', pullApprovalNote: null };
+    return { cancellationWindowDays: 90, cancellationWindowMode: 'elapsed', cancellationWindowAnchor: 'closed_at', pullApprovalNote: null, endpointUrl: null, ...PUSH_AUTH_DEFAULTS };
   }
 
   validateSettings(s: Record<string, any>) {
@@ -38,6 +39,7 @@ export class SolcertainAdapter implements ProviderAdapter {
       errors.push("cancellationWindowMode must be 'elapsed' or 'calendar_days'");
     if (s.cancellationWindowAnchor !== undefined && !['closed_at', 'installed_at'].includes(s.cancellationWindowAnchor))
       errors.push("cancellationWindowAnchor must be 'closed_at' or 'installed_at'");
+    errors.push(...validatePushAuthSettings(s));
     return errors;
   }
 
@@ -264,27 +266,33 @@ export class SolcertainAdapter implements ProviderAdapter {
     let url: string;
     if (conn.environment === 'mock') url = this.cfg.solcertain.mockUrl;
     else if (conn.environment === 'sandbox') url = conn.sandboxEndpointUrl ?? '';
-    else url = this.cfg.solcertain.productionUrl;
+    // a partner-specific endpoint (e.g. /partner/webhooks/custom/<installer>) overrides the server default
+    else url = (conn.settings as any)?.endpointUrl || this.cfg.solcertain.productionUrl;
     if (!url) return { url: '', configError: 'Sandbox endpoint URL is not configured' };
     if (conn.environment === 'production' && !this.cfg.solcertain.allowProduction)
       return { url, configError: 'Production delivery is locked (SOLCERTAIN_ALLOW_PRODUCTION is not enabled on the server)' };
     if (conn.environment !== 'mock' && !url.startsWith('https://')) return { url, configError: 'Partner endpoint must use HTTPS' };
-    if (!credential) return { url, configError: `No active API key configured for the ${conn.environment} environment` };
-    return { url };
+    const hmac = (conn.settings as any)?.authMode === 'hmac_sha256';
+    if (!credential) return { url, configError: `No active ${hmac ? 'signing secret' : 'API key'} configured for the ${conn.environment} environment` };
+    return { url, auth: { ...PUSH_AUTH_DEFAULTS, ...(conn.settings as any) } };
   }
 
   async deliver(event: IntegrationEvent, target: DeliveryTarget, credential: string): Promise<DeliveryResult> {
     // allow-list: exactly the specification fields
     const body: Record<string, unknown> = {};
     for (const f of SOLCERTAIN_FIELDS) body[f] = (event.payload as any)[f];
-    const headers = { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'SolarOS-CRM/1.0' };
-    const sanitizedRequest = { url: target.url, headers: { ...headers, Authorization: `Bearer ****${credential.slice(-4)}` }, body };
+    // sign exactly the bytes that are sent
+    const rawBody = JSON.stringify(body);
+    const auth = authHeaders(target.auth ?? {}, credential, rawBody);
+    const base = { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'SolarOS-CRM/1.0' };
+    const headers = { ...base, ...auth.headers };
+    const sanitizedRequest = { url: target.url, headers: { ...base, ...auth.sanitized }, body };
     const started = Date.now();
     try {
       const res = await fetch(target.url, {
         method: 'POST',
         headers,
-        body: JSON.stringify(body),
+        body: rawBody,
         signal: AbortSignal.timeout(this.cfg.delivery.timeoutMs),
         redirect: 'error',
       });
@@ -323,7 +331,9 @@ export class SolcertainAdapter implements ProviderAdapter {
     const target = this.resolveTarget(conn, credential);
     const checks: ConnectionTestResult['checks'] = [];
     checks.push({ name: 'Endpoint configured', ok: !!target.url, detail: target.url || 'missing' });
-    checks.push({ name: 'API key configured', ok: !!credential, detail: credential ? `ends in ${credential.slice(-4)}` : 'missing' });
+    const hmac = (conn.settings as any)?.authMode === 'hmac_sha256';
+    checks.push({ name: hmac ? 'Signing secret configured' : 'API key configured', ok: !!credential, detail: credential ? `ends in ${credential.slice(-4)}` : 'missing' });
+    if (hmac) checks.push({ name: 'Request signing', ok: true, detail: `HMAC-SHA256 in ${(conn.settings as any).signatureHeader ?? 'X-Signature'}` });
     if (conn.environment === 'production') checks.push({ name: 'Production unlocked on server', ok: this.cfg.solcertain.allowProduction, detail: this.cfg.solcertain.allowProduction ? 'yes' : 'SOLCERTAIN_ALLOW_PRODUCTION=false' });
     if (target.url) {
       try {

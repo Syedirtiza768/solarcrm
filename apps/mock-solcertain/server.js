@@ -1,7 +1,8 @@
 /*
  * DEVELOPMENT-ONLY mock of POST /v1/partner/revshare/events (Solcertain RevShare spec).
  * - Validates the exact payload contract (9 fields, types, enums, 5-digit ZIP string).
- * - Requires Authorization: Bearer <MOCK_API_KEY>.
+ * - Requires Authorization: Bearer <MOCK_API_KEY>, or an HMAC-SHA256 signature keyed with MOCK_API_KEY in
+ *   X-Signature ("sha256=<hex>"; signed string is "<X-Timestamp>.<body>" when X-Timestamp is sent).
  * - Deduplicates on (deal_id, stage) and returns the original event_id.
  * - Failure modes for testing retries: POST /__control/mode {"mode":"ok"|"fail_500"|"fail_401"|"timeout"|"fail_once"}
  * Every response carries "environment":"mock"; event ids start with "mock_evt_".
@@ -35,6 +36,16 @@ function validate(b) {
   return errors;
 }
 
+function authMethod(req, raw) {
+  if ((req.headers.authorization || '') === `Bearer ${API_KEY}`) return 'bearer';
+  const sig = req.headers['x-signature'];
+  if (typeof sig !== 'string') return null;
+  const ts = req.headers['x-timestamp'];
+  const expected = 'sha256=' + crypto.createHmac('sha256', API_KEY).update(typeof ts === 'string' ? `${ts}.${raw}` : raw, 'utf8').digest('hex');
+  const a = Buffer.from(sig), b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b) ? 'hmac' : null;
+}
+
 function send(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
@@ -57,8 +68,8 @@ const server = http.createServer((req, res) => {
     if (mode === 'timeout') return; // never respond
     if (mode === 'fail_500') return send(res, 503, { error: 'service_unavailable', environment: 'mock' });
     if (mode === 'fail_once') { mode = 'ok'; return send(res, 502, { error: 'bad_gateway', environment: 'mock' }); }
-    const auth = req.headers.authorization || '';
-    if (mode === 'fail_401' || auth !== `Bearer ${API_KEY}`) return send(res, 401, { error: 'unauthorized', environment: 'mock' });
+    const auth = authMethod(req, raw);
+    if (mode === 'fail_401' || !auth) return send(res, 401, { error: 'unauthorized', environment: 'mock' });
     if ((req.headers['content-type'] || '').split(';')[0] !== 'application/json') return send(res, 415, { error: 'content-type must be application/json' });
     let body;
     try { body = JSON.parse(raw); } catch { return send(res, 400, { error: 'invalid JSON' }); }
@@ -70,7 +81,7 @@ const server = http.createServer((req, res) => {
       existing.duplicates += 1;
       return send(res, 200, { received: true, event_id: existing.event_id, duplicate: true, environment: 'mock' });
     }
-    const rec = { event_id: `mock_evt_${crypto.randomBytes(6).toString('hex')}`, received_at: new Date().toISOString(), payload: body, duplicates: 0 };
+    const rec = { event_id: `mock_evt_${crypto.randomBytes(6).toString('hex')}`, received_at: new Date().toISOString(), payload: body, duplicates: 0, auth };
     events.set(key, rec);
     console.log(JSON.stringify({ msg: 'mock received', deal_id: body.deal_id, stage: body.stage, event_id: rec.event_id }));
     return send(res, 200, { received: true, event_id: rec.event_id, environment: 'mock' });
