@@ -579,3 +579,36 @@ describe('HMAC-signed push delivery', () => {
     expect(attempt.request_headers['X-Timestamp']).toMatch(/^\d{10}$/);
   });
 });
+
+describe('Inbound leads in the shape Solcertain sends (Dec 2026 test batch)', () => {
+  it('stores zip, utility, homeowner, shading, property type and consent evidence; duplicate is idempotent', async () => {
+    const st = (await import('supertest')).default;
+    const sec = await integ.put(`/api/v1/integrations/connections/${A.solcertainConnection.id}/credentials`).send({ environment: 'mock', kind: 'inbound_secret' });
+    expect(sec.status).toBe(200);
+    const url = `/api/v1/inbound/${A.solcertainConnection.id}/leads`;
+    const body = {
+      lead_id: 'fbe82f95-342f-4cca-be4e-65cfd019ffaf', lp_lead_id: 'fbe82f95-342f-4cca-be4e-65cfd019ffaf', source: 'solcertain',
+      first_name: 'TestPAThree', last_name: 'TestLast', email: 'test+gb-3@example.com', phone: '2155550199',
+      address: '456 Market St', city: 'Philadelphia', state: 'PA', zip: '19103', homeowner: 'yes', utility: 'PECO',
+      monthly_electric_bill: '275', roof_shade: 'No Shade', property_type: 'single_family', credit_rating: 'excellent', time_frame: '1-3 months',
+      trustedform_cert_url: 'https://cert.trustedform.com/abc123', consent_timestamp: '2026-12-21T17:00:00Z',
+      tcpa_text: 'By submitting I agree to be contacted by solar installers.', ip_address: '203.0.113.7', user_agent: 'Mozilla/5.0', landing_page_url: 'https://example.com/solar',
+    };
+    const r1 = await st(app.getHttpServer()).post(url).set('Authorization', `Bearer ${sec.body.secret}`).send(body);
+    expect(r1.status).toBe(200);
+    expect(r1.body).toMatchObject({ accepted: true, duplicate: false, status: 'accepted' });
+    const [row] = await ds.query(
+      `SELECT p.zip, p.state, p.utility_provider, p.ownership_status, p.shading, p.property_type, l.raw_payload
+         FROM leads l JOIN properties p ON p.id = l.property_id WHERE l.id = $1`, [r1.body.lead_id]);
+    expect(row).toMatchObject({ zip: '19103', state: 'PA', utility_provider: 'PECO', ownership_status: 'owner', shading: 'none', property_type: 'single_family' });
+    expect(row.raw_payload.credit_rating).toBe('excellent');
+    const [consent] = await ds.query(`SELECT disclosure_text, evidence FROM contact_consents WHERE lead_id = $1`, [r1.body.lead_id]);
+    expect(consent.disclosure_text).toContain('contacted by solar installers');
+    expect(consent.evidence).toMatchObject({ trustedFormCertUrl: 'https://cert.trustedform.com/abc123', ipAddress: '203.0.113.7', landingPageUrl: 'https://example.com/solar' });
+
+    const r2 = await st(app.getHttpServer()).post(url).set('Authorization', `Bearer ${sec.body.secret}`).send(body);
+    expect(r2.status).toBe(200);
+    expect(r2.body).toMatchObject({ accepted: false, duplicate: true, status: 'duplicate' });
+    expect(r2.body.lead_id).toBe(r1.body.lead_id);
+  });
+});

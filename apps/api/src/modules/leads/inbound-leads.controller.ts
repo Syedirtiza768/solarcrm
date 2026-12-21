@@ -16,6 +16,8 @@ import { LeadIntakeInput, LeadIntakeService } from './lead-intake.service';
  * Provisional default mapping for inbound partner leads. Solcertain has not yet supplied its inbound
  * lead delivery specification; administrators can override this per connection (field mappings).
  */
+const PROPERTY_TYPES = ['single_family', 'multi_family', 'townhome', 'condo', 'mobile', 'commercial', 'other'];
+
 export const DEFAULT_INBOUND_MAPPING: Array<Pick<IntegrationFieldMapping, 'sourcePath' | 'targetField' | 'transform' | 'isRequired'>> = [
   { sourcePath: 'lead_id|lp_lead_id|solcertain_lead_id', targetField: 'externalId', transform: 'trim', isRequired: true },
   { sourcePath: 'first_name', targetField: 'contact.firstName', transform: 'trim', isRequired: true },
@@ -32,7 +34,11 @@ export const DEFAULT_INBOUND_MAPPING: Array<Pick<IntegrationFieldMapping, 'sourc
   { sourcePath: 'utility|utility_provider', targetField: 'property.utilityProvider', transform: 'trim', isRequired: false },
   { sourcePath: 'trustedform_cert_url|trusted_form_cert_url|xxTrustedFormCertUrl', targetField: 'consent.trustedFormUrl', transform: 'trim', isRequired: false },
   { sourcePath: 'consent_timestamp|tcpa_consent_timestamp', targetField: 'consent.capturedAt', transform: 'iso_date', isRequired: false },
-  { sourcePath: 'consent_text|tcpa_consent_text', targetField: 'consent.disclosureText', transform: 'trim', isRequired: false },
+  { sourcePath: 'consent_text|tcpa_consent_text|tcpa_text', targetField: 'consent.disclosureText', transform: 'trim', isRequired: false },
+  { sourcePath: 'ip_address|consent_ip', targetField: 'consent.ipAddress', transform: 'trim', isRequired: false },
+  { sourcePath: 'user_agent', targetField: 'consent.userAgent', transform: 'trim', isRequired: false },
+  { sourcePath: 'landing_page_url|consent_url', targetField: 'consent.landingPageUrl', transform: 'trim', isRequired: false },
+  { sourcePath: 'property_type', targetField: 'property.propertyType', transform: 'lower', isRequired: false },
   { sourcePath: 'campaign', targetField: 'campaign', transform: 'trim', isRequired: false },
   { sourcePath: 'created_at|delivered_at', targetField: 'acquiredAt', transform: 'iso_date', isRequired: false },
 ];
@@ -130,7 +136,8 @@ export class InboundLeadsController {
       throw new UnprocessableEntityException({ code: 'missing_fields', message: 'Missing required fields', details: missing });
     }
 
-    const consent = mapped.consent as { trustedFormUrl?: string; capturedAt?: string; disclosureText?: string } | undefined;
+    const consent = mapped.consent as { trustedFormUrl?: string; capturedAt?: string; disclosureText?: string; ipAddress?: string; userAgent?: string; landingPageUrl?: string } | undefined;
+    if (mapped.property.propertyType && !PROPERTY_TYPES.includes(mapped.property.propertyType)) delete mapped.property.propertyType;
     delete mapped.consent;
     const [org] = await this.ds.query(`SELECT name FROM organizations WHERE id = $1`, [conn.organizationId]);
     const consents: LeadIntakeInput['consents'] =
@@ -138,7 +145,10 @@ export class InboundLeadsController {
         ? [{
             consentType: 'telemarketing', channel: 'phone', capturedAt: consent.capturedAt ?? null,
             disclosureText: consent.disclosureText ?? null, companyName: org?.name ?? null,
-            evidence: { trustedFormCertUrl: consent.trustedFormUrl ?? null, source: conn.providerKey, receivedAt: new Date().toISOString() },
+            evidence: {
+              trustedFormCertUrl: consent.trustedFormUrl ?? null, ipAddress: consent.ipAddress ?? null, userAgent: consent.userAgent ?? null,
+              landingPageUrl: consent.landingPageUrl ?? null, source: conn.providerKey, receivedAt: new Date().toISOString(),
+            },
           }]
         : [];
     const [provider] = await this.ds.query(`SELECT key FROM lead_providers WHERE id = $1 OR (organization_id = $2 AND key = $3) LIMIT 1`, [

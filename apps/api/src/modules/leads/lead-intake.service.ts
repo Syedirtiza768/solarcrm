@@ -18,7 +18,7 @@ export interface LeadIntakeInput {
   contact: { firstName: string; lastName?: string; email?: string | null; phone?: string | null; secondaryPhone?: string | null; preferredLanguage?: string; timezone?: string | null };
   property?: {
     street?: string | null; unit?: string | null; city?: string | null; state?: string | null; zip?: string | null; county?: string | null;
-    utilityProvider?: string | null; avgMonthlyBill?: string | number | null; ownershipStatus?: 'owner' | 'renter' | 'unknown'; propertyType?: Property['propertyType'];
+    utilityProvider?: string | null; avgMonthlyBill?: string | number | null; ownershipStatus?: 'owner' | 'renter' | 'unknown'; propertyType?: Property['propertyType']; shading?: Property['shading'];
   } | null;
   providerKey?: string | null;
   providerId?: string | null;
@@ -117,7 +117,7 @@ export class LeadIntakeService {
           await this.properties.createInTx(m, ctx, {
             street: p.street ?? null, unit: p.unit ?? null, city: p.city ?? null, state: p.state ?? null, zip, county: p.county ?? null,
             utilityProvider: p.utilityProvider ?? null, avgMonthlyBill: p.avgMonthlyBill == null ? null : String(p.avgMonthlyBill),
-            ownershipStatus: p.ownershipStatus ?? 'unknown', propertyType: p.propertyType ?? null, contactId: contact.id,
+            ownershipStatus: p.ownershipStatus ?? 'unknown', propertyType: p.propertyType ?? null, shading: p.shading ?? null, contactId: contact.id,
           })
         ).id;
     }
