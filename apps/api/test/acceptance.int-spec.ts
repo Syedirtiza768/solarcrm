@@ -576,7 +576,7 @@ describe('HMAC-signed push delivery', () => {
     const [attempt] = await ds.query(`SELECT request_headers FROM integration_delivery_attempts WHERE event_id = $1`, [evt.id]);
     expect(attempt.request_headers.Authorization).toBeUndefined();
     expect(attempt.request_headers['X-Signature']).toMatch(/^sha256=[0-9a-f]{64}$/);
-    expect(attempt.request_headers['X-Timestamp']).toMatch(/^\d{10}$/);
+    expect(attempt.request_headers['X-Timestamp']).toMatch(/^\d{13}$/);
   });
 });
 
