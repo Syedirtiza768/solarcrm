@@ -13,7 +13,7 @@ export interface PushAuthSettings {
   authMode?: PushAuthMode;
   signatureHeader?: string;
   signatureFormat?: SignatureFormat;
-  /** When set, a Unix-seconds timestamp is sent in this header and the signed string is `${timestamp}.${body}`. */
+  /** When set, a Unix-milliseconds timestamp is sent in this header and the signed string is `${timestamp}.${body}`. */
   signatureTimestampHeader?: string | null;
 }
 
@@ -60,7 +60,7 @@ export function authHeaders(settings: PushAuthSettings, credential: string, rawB
   if (s.authMode !== 'hmac_sha256') {
     return { headers: { Authorization: `Bearer ${credential}` }, sanitized: { Authorization: `Bearer ****${credential.slice(-4)}` } };
   }
-  const ts = s.signatureTimestampHeader ? String(Math.floor(now.getTime() / 1000)) : null;
+  const ts = s.signatureTimestampHeader ? String(now.getTime()) : null;
   const signature = signBody(credential, rawBody, s.signatureFormat, ts);
   const headers: Record<string, string> = { [s.signatureHeader]: signature };
   if (ts && s.signatureTimestampHeader) headers[s.signatureTimestampHeader] = ts;

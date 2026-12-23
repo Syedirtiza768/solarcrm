@@ -21,7 +21,8 @@ describe('Solcertain push request signing', () => {
   it('signs "<timestamp>.<body>" when a timestamp header is configured', () => {
     const now = new Date('2026-12-16T12:00:00Z');
     const r = authHeaders({ authMode: 'hmac_sha256', signatureHeader: 'X-VS-Signature', signatureTimestampHeader: 'X-VS-Timestamp', signatureFormat: 'hex' }, secret, body, now);
-    const ts = String(now.getTime() / 1000);
+    const ts = String(now.getTime());
+    expect(ts).toBe('1797422400000');
     expect(r.headers['X-VS-Timestamp']).toBe(ts);
     expect(r.headers['X-VS-Signature']).toBe(createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex'));
   });

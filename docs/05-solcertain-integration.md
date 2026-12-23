@@ -28,7 +28,7 @@ Configured per connection (Settings → Integrations → Solcertain → Request 
 | `authMode` | What is sent |
 | --- | --- |
 | `bearer` (default) | `Authorization: Bearer <stored key>` |
-| `hmac_sha256` | No bearer token. `signatureHeader` (default `X-Signature`) carries HMAC-SHA256 of the exact request body, keyed with the stored secret, as `sha256=<hex>`, `<hex>` or `<base64>` (`signatureFormat`). If `signatureTimestampHeader` is set, that header carries Unix seconds and the signed string is `<timestamp>.<body>`. |
+| `hmac_sha256` | No bearer token. `signatureHeader` (default `X-Signature`) carries HMAC-SHA256 of the exact request body, keyed with the stored secret, as `sha256=<hex>`, `<hex>` or `<base64>` (`signatureFormat`). If `signatureTimestampHeader` is set, that header carries Unix milliseconds and the signed string is `<timestamp>.<body>`. |
 
 `endpointUrl` overrides the server's production URL for partner-specific webhooks
 (e.g. `https://api.verifiedsubmission.com/partner/webhooks/custom/green-brilliance`). Production delivery still
