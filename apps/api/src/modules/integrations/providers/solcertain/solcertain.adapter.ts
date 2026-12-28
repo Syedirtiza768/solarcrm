@@ -1,4 +1,5 @@
 import { authHeaders, PUSH_AUTH_DEFAULTS, validatePushAuthSettings } from './solcertain.signing';
+import { PAYLOAD_FORMATS, toCustomCrmBody } from './solcertain.custom-crm';
 import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { EntityManager } from 'typeorm';
@@ -10,7 +11,7 @@ import { IntegrationAlertsService } from '../../integration-alerts.service';
 import { IntegrationConnection, IntegrationEvent } from '../../integration.entities';
 import { ConnectionTestResult, DeliveryResult, DeliveryTarget, DomainEvent, ProviderAdapter } from '../../provider-adapter';
 import {
-  SOLCERTAIN_FIELDS, SolcertainStage, ValidationIssue, buildSolcertainPayload, cancellationEligibility, resolveSolcertainAttribution,
+  SOLCERTAIN_FIELDS, SolcertainPayload, SolcertainStage, ValidationIssue, buildSolcertainPayload, cancellationEligibility, resolveSolcertainAttribution,
 } from './solcertain.payload';
 
 export const SOLCERTAIN = 'solcertain';
@@ -28,7 +29,7 @@ export class SolcertainAdapter implements ProviderAdapter {
   ) {}
 
   defaultSettings() {
-    return { cancellationWindowDays: 90, cancellationWindowMode: 'elapsed', cancellationWindowAnchor: 'closed_at', pullApprovalNote: null, endpointUrl: null, ...PUSH_AUTH_DEFAULTS };
+    return { cancellationWindowDays: 90, cancellationWindowMode: 'elapsed', cancellationWindowAnchor: 'closed_at', pullApprovalNote: null, endpointUrl: null, payloadFormat: 'revshare', ...PUSH_AUTH_DEFAULTS };
   }
 
   validateSettings(s: Record<string, any>) {
@@ -39,6 +40,8 @@ export class SolcertainAdapter implements ProviderAdapter {
       errors.push("cancellationWindowMode must be 'elapsed' or 'calendar_days'");
     if (s.cancellationWindowAnchor !== undefined && !['closed_at', 'installed_at'].includes(s.cancellationWindowAnchor))
       errors.push("cancellationWindowAnchor must be 'closed_at' or 'installed_at'");
+    if (s.payloadFormat !== undefined && !PAYLOAD_FORMATS.includes(s.payloadFormat))
+      errors.push("payloadFormat must be 'revshare' or 'vs_custom_crm'");
     errors.push(...validatePushAuthSettings(s));
     return errors;
   }
@@ -274,13 +277,21 @@ export class SolcertainAdapter implements ProviderAdapter {
     if (conn.environment !== 'mock' && !url.startsWith('https://')) return { url, configError: 'Partner endpoint must use HTTPS' };
     const hmac = (conn.settings as any)?.authMode === 'hmac_sha256';
     if (!credential) return { url, configError: `No active ${hmac ? 'signing secret' : 'API key'} configured for the ${conn.environment} environment` };
-    return { url, auth: { ...PUSH_AUTH_DEFAULTS, ...(conn.settings as any) } };
+    return { url, auth: { ...PUSH_AUTH_DEFAULTS, ...(conn.settings as any) }, payloadFormat: (conn.settings as any)?.payloadFormat ?? 'revshare' };
   }
 
   async deliver(event: IntegrationEvent, target: DeliveryTarget, credential: string): Promise<DeliveryResult> {
     // allow-list: exactly the specification fields
-    const body: Record<string, unknown> = {};
-    for (const f of SOLCERTAIN_FIELDS) body[f] = (event.payload as any)[f];
+    const fields: Record<string, unknown> = {};
+    for (const f of SOLCERTAIN_FIELDS) fields[f] = (event.payload as any)[f];
+    const customCrm = target.payloadFormat === 'vs_custom_crm';
+    const body = customCrm ? toCustomCrmBody(fields as unknown as SolcertainPayload, event.id) : fields;
+    if (!body)
+      return {
+        httpStatus: null, responseBody: null, externalEventId: null, durationMs: 0,
+        error: 'Not sent: the partner webhook contract has no cancellation event. Report this cancellation to Solcertain directly.',
+        sanitizedRequest: { url: target.url, headers: {}, body: null }, outcome: 'permanent_failure', needsAdminAttention: true,
+      };
     // sign exactly the bytes that are sent
     const rawBody = JSON.stringify(body);
     const auth = authHeaders(target.auth ?? {}, credential, rawBody);
@@ -305,8 +316,9 @@ export class SolcertainAdapter implements ProviderAdapter {
         /* non-JSON body */
       }
       if (res.status >= 200 && res.status < 300) {
-        if (json && json.received === false)
-          return { httpStatus: res.status, responseBody: text, externalEventId: null, error: 'Partner responded received=false', durationMs, sanitizedRequest, outcome: 'retryable_failure', needsAdminAttention: true };
+        // the custom-CRM contract always acknowledges with received=true; anything else is not an acknowledgement
+        if (customCrm ? json?.received !== true : json && json.received === false)
+          return { httpStatus: res.status, responseBody: text, externalEventId: null, error: 'Partner did not acknowledge the event (received=true)', durationMs, sanitizedRequest, outcome: 'retryable_failure', needsAdminAttention: true };
         return { httpStatus: res.status, responseBody: text, externalEventId: json?.event_id ?? null, error: null, durationMs, sanitizedRequest, outcome: 'success', needsAdminAttention: false };
       }
       // Spec: retry non-2xx with exponential backoff. Auth/validation/config failures also alert an admin.

@@ -35,6 +35,28 @@ Configured per connection (Settings → Integrations → Solcertain → Request 
 requires `SOLCERTAIN_ALLOW_PRODUCTION=true` on the server and an active production secret. Delivery logs store the
 signature headers but never the secret.
 
+### Payload format
+
+`payloadFormat` selects the body shape (Settings → Integrations → Solcertain → Endpoint & environment).
+
+* `revshare` (default): the nine fields under *Field-level mapping*.
+* `vs_custom_crm`: Verified Submission's "Custom-CRM postback contract". Use it with a
+  `/partner/webhooks/custom/<slug>` endpoint, `authMode: hmac_sha256`, `signatureHeader: X-VS-Signature`,
+  `signatureTimestampHeader: X-VS-Timestamp` and `signatureFormat: sha256=hex`.
+
+| CRM stage | `event_type` | `occurred_at` |
+| --- | --- | --- |
+| `closed_won` | `deal.closed_won` | closed_at |
+| `installed` | `deal.installation_confirmed` | installed_at |
+| `cancelled` | not sent: held with an admin alert | |
+
+`deal` carries `partner_deal_id`, `solcertain_lead_id`, `billable_quantity` (watts), `deal_name`,
+`closed_won_at` and, on closed_won only, `stage`. Only an HTTP 2xx with `received: true` counts as delivered.
+The mock receiver understands only `revshare`.
+
+**Open with Solcertain before switching (Dec 2026):** the contract bills on `deal.closed_won`, while the
+partner has stated that Installation Confirmed is the billing trigger; and it defines no cancellation event.
+
 ## Field-level mapping
 
 | Spec field | Type | Source in CRM | Rules |

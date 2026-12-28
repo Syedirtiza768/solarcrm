@@ -186,7 +186,7 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
   const can = useCan();
   const c = o.connection;
   const [v, setV] = useState({ environment: c.environment, sandboxEndpointUrl: c.sandboxEndpointUrl ?? '', cancellationWindowDays: String(o.settings.cancellationWindowDays), cancellationWindowMode: o.settings.cancellationWindowMode, cancellationWindowAnchor: o.settings.cancellationWindowAnchor ?? 'closed_at',
-    endpointUrl: o.settings.endpointUrl ?? '', authMode: o.settings.authMode ?? 'bearer', signatureHeader: o.settings.signatureHeader ?? 'X-Signature',
+    endpointUrl: o.settings.endpointUrl ?? '', payloadFormat: o.settings.payloadFormat ?? 'revshare', authMode: o.settings.authMode ?? 'bearer', signatureHeader: o.settings.signatureHeader ?? 'X-Signature',
     signatureFormat: o.settings.signatureFormat ?? 'sha256=hex', signatureTimestampHeader: o.settings.signatureTimestampHeader ?? '' });
   const hmac = v.authMode === 'hmac_sha256';
   const [keyEnv, setKeyEnv] = useState<string | null>(null);
@@ -194,7 +194,7 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
   const save = useAction(
     () => api(`/integrations/connections/${c.id}`, { method: 'PATCH', body: { environment: v.environment, sandboxEndpointUrl: v.sandboxEndpointUrl || null, settings: {
       cancellationWindowDays: Number(v.cancellationWindowDays), cancellationWindowMode: v.cancellationWindowMode, cancellationWindowAnchor: v.cancellationWindowAnchor,
-      endpointUrl: v.endpointUrl.trim() || null, authMode: v.authMode, signatureHeader: v.signatureHeader.trim(), signatureFormat: v.signatureFormat,
+      endpointUrl: v.endpointUrl.trim() || null, payloadFormat: v.payloadFormat, authMode: v.authMode, signatureHeader: v.signatureHeader.trim(), signatureFormat: v.signatureFormat,
       signatureTimestampHeader: v.signatureTimestampHeader.trim() || null,
     } } }),
     { success: 'Configuration saved', onSuccess: onSaved },
@@ -220,6 +220,12 @@ function ConfigTab({ o, onSaved }: { o: any; onSaved: () => void }) {
           </Field>
           <Field label="Production endpoint" hint="Leave blank for the server default. Use the partner-specific URL Solcertain gives you, e.g. …/partner/webhooks/custom/<installer>.">
             <Input disabled={!editable} className="font-mono" value={v.endpointUrl} onChange={(e) => setV({ ...v, endpointUrl: e.target.value })} placeholder="https://api.solcertain.com/v1/partner/revshare/events" />
+          </Field>
+          <Field label="Payload format" hint="Match the document Solcertain gave you for this endpoint. The custom-CRM webhook has no cancellation event, so cancellations are held for you to report.">
+            <Select disabled={!editable} value={v.payloadFormat} onChange={(e) => setV({ ...v, payloadFormat: e.target.value })}>
+              <option value="revshare">RevShare specification (nine fields)</option>
+              <option value="vs_custom_crm">Verified Submission custom-CRM webhook</option>
+            </Select>
           </Field>
           <Field label="Delivery method"><Input disabled value={c.deliveryMethod === 'push' ? 'Webhook push (recommended by the specification)' : titleCase(c.deliveryMethod)} /></Field>
         </div>

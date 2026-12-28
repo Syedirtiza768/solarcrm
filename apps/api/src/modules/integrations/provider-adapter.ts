@@ -16,6 +16,8 @@ export interface DeliveryTarget {
   configError?: string;
   /** provider-specific request authentication settings (e.g. bearer vs HMAC signing) */
   auth?: Record<string, any>;
+  /** provider-specific body shape; unset means the provider's default */
+  payloadFormat?: string;
 }
 
 export interface DeliveryResult {
