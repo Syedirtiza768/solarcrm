@@ -550,6 +550,10 @@ describe('Per-installed-watt RevShare (Solcertain terms, Dec 2026)', () => {
     const pulled = res.body.data.find((d: any) => d.solcertain_lead_id === 'lp_watt_1');
     expect(pulled).toMatchObject({ installed_watts: 9000, solcertain_system_watts: 9000 });
     expect(pulled.installation_confirmed_at).toBeTruthy();
+    // the billable field stays empty on deals that are not installed yet
+    const notInstalled = res.body.data.filter((d: any) => !d.installed_at);
+    expect(notInstalled.length).toBeGreaterThan(0);
+    expect(notInstalled.every((d: any) => d.solcertain_system_watts === null)).toBe(true);
     await integ.patch('/api/v1/integrations/connections/solcertain').send({ deliveryMethod: 'push' });
   });
 });

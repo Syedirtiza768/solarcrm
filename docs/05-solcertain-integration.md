@@ -46,16 +46,20 @@ signature headers but never the secret.
 
 | CRM stage | `event_type` | `occurred_at` |
 | --- | --- | --- |
-| `closed_won` | `deal.closed_won` | closed_at |
-| `installed` | `deal.installation_confirmed` | installed_at |
+| `closed_won` | `deal.created` (not billable) | closed_at |
+| `installed` | `deal.closed_won` (billable) | installed_at |
 | `cancelled` | not sent: held with an admin alert | |
 
-`deal` carries `partner_deal_id`, `solcertain_lead_id`, `billable_quantity` (watts), `deal_name`,
-`closed_won_at` and, on closed_won only, `stage`. Only an HTTP 2xx with `received: true` counts as delivered.
-The mock receiver understands only `revshare`.
+Commission is per installed watt, but the contract creates and freezes the billable row on
+`deal.closed_won`, so that event is sent only at installation. `deal` carries `partner_deal_id`,
+`solcertain_lead_id`, `deal_name` and, on the billable event, `billable_quantity` (installed watts), `stage`
+and `closed_won_at`. Only an HTTP 2xx with `received: true` counts as delivered. The mock receiver
+understands only `revshare`.
 
-**Open with Solcertain before switching (Dec 2026):** the contract bills on `deal.closed_won`, while the
-partner has stated that Installation Confirmed is the billing trigger; and it defines no cancellation event.
+For the same reason the pull feed leaves `solcertain_system_watts` null until installation is confirmed.
+
+**Before switching a connection from pull to push:** unsent events queued while on pull are delivered on the
+switch. Void the ones for test deals first.
 
 ## Field-level mapping
 

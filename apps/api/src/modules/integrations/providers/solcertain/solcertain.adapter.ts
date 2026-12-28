@@ -289,7 +289,7 @@ export class SolcertainAdapter implements ProviderAdapter {
     if (!body)
       return {
         httpStatus: null, responseBody: null, externalEventId: null, durationMs: 0,
-        error: 'Not sent: the partner webhook contract has no cancellation event. Report this cancellation to Solcertain directly.',
+        error: 'Not sent: the partner webhook contract has no cancellation event. If this deal was installed, email client-success@solcertain.com with proof of cancellation within the 90-day window; nothing is owed on a deal cancelled before installation.',
         sanitizedRequest: { url: target.url, headers: {}, body: null }, outcome: 'permanent_failure', needsAdminAttention: true,
       };
     // sign exactly the bytes that are sent

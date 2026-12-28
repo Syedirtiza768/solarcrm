@@ -99,8 +99,8 @@ export class SolcertainPullController {
         stage: r.cancelled_at ? 'cancelled' : r.installed_at ? 'installed' : 'closed_won',
         system_size_watts: r.system_size_watts,
         installed_watts: installedWatts,
-        /** Installed watts once installation is confirmed, otherwise the contracted size */
-        solcertain_system_watts: installedWatts ?? r.system_size_watts,
+        /** The partner treats a filled value as billable, so it stays null until installation is confirmed */
+        solcertain_system_watts: installedWatts,
         contract_value_usd: r.contract_value == null ? null : Number(r.contract_value),
         closed_at: isoSeconds(new Date(r.first_closed_won_at)),
         installed_at: r.installed_at ? isoSeconds(new Date(r.installed_at)) : null,

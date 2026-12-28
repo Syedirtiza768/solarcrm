@@ -12,25 +12,25 @@ export type PayloadFormat = (typeof PAYLOAD_FORMATS)[number];
  * Maps a stored event payload onto the custom-CRM contract. The result depends only on its inputs, so a
  * retry sends identical bytes (the partner deduplicates on a hash of the raw body).
  *
+ * Billing is per installed watt, but the contract creates the billable row (and freezes the amount) on
+ * deal.closed_won. So our closed_won is sent as deal.created (a shell record, no quantity) and our
+ * installed as deal.closed_won with the installed watts.
+ *
  * Returns null for a cancellation: the contract defines no cancellation event, and the partner accepts
  * and ignores unknown events with a 200, which would look delivered while nothing was credited.
  */
 export function toCustomCrmBody(p: SolcertainPayload, eventId: string): Record<string, unknown> | null {
   if (p.stage === 'cancelled') return null;
-  const closedWon = p.stage === 'closed_won';
+  const installed = p.stage === 'installed';
   return {
-    event_type: closedWon ? 'deal.closed_won' : 'deal.installation_confirmed',
+    event_type: installed ? 'deal.closed_won' : 'deal.created',
     event_id: eventId,
-    occurred_at: closedWon ? p.closed_at : p.installed_at,
+    occurred_at: installed ? p.installed_at : p.closed_at,
     deal: {
       partner_deal_id: p.deal_id,
       solcertain_lead_id: p.lead_id,
-      // watts: contracted on closed_won, as-built once installed (see buildSolcertainPayload)
-      billable_quantity: p.system_size_watts,
       deal_name: p.customer_name,
-      closed_won_at: p.closed_at,
-      // only on closed_won: any other label would land in the partner's unmapped-stage queue
-      ...(closedWon ? { stage: 'Closed Won' } : {}),
+      ...(installed ? { billable_quantity: p.system_size_watts, stage: 'Closed Won', closed_won_at: p.closed_at } : {}),
     },
   };
 }

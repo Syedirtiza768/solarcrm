@@ -1,21 +1,87 @@
-# RevShare Integration — Green Brilliance (API pull)
+# Green Brilliance × Solcertain — integration specification
 
-Prepared for Solcertain · December 2026 · v3 (updated for the terms confirmed by Solcertain)
+December 2026 · v4 · CRM: SolarOS CRM 1.0 (in-house) · Technical contact: Irtiza Hassan — irtiza@greenbrilliance.com
 
-Green Brilliance will report RevShare deals using **Option 2 — API pull** from your Custom CRM Integration
-Spec (§4). We expose a read-only REST endpoint that returns our Solcertain-attributed Closed Won deals using
-the field names from your spec, plus the reconciliation fields you asked for (`solcertain_lead_id`,
-installed watts and installation date). We also accept your inbound lead deliveries by JSON POST (see
-**Inbound leads** below). We are happy to move to webhook push (Option 1) once your partner endpoint and key
-are available.
+## Where things stand
 
-## Getting started (spec §8)
+| Part | Status | What happens next |
+| --- | --- | --- |
+| Lead delivery (Solcertain → us) | Live | Keep posting leads (see Inbound leads) |
+| Deal reporting by API pull (you read from us) | Live | Poll nightly from now (see Endpoint) |
+| Deal reporting by webhook push (we post to you) | Built to your Custom-CRM postback contract, not yet switched on | Send the signing secret by one-time Yopass link; we then configure and switch over |
 
-| Item | Detail |
+## Billing rules
+
+* **$0.10 per installed watt** (Agreement §3.1).
+* A deal becomes billable when installation is confirmed. Until then it carries no billable watts.
+* Systems of 2,000–30,000 W installed bill automatically; anything outside that range needs manual confirmation first.
+* Clawback: 90 calendar days from `closed_at` (US Eastern).
+* To report a cancellation on an installed deal, email client-success@solcertain.com with the lead ID and proof
+  (Agreement §8.2). A deal cancelled before installation is never billable.
+
+## Webhook push
+
+```
+POST https://api.verifiedsubmission.com/partner/webhooks/custom/greenbrillance
+Content-Type: application/json
+X-VS-Timestamp: <Unix time in milliseconds>
+X-VS-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<raw request body>">
+```
+
+| When | `event_type` | Billable |
+| --- | --- | --- |
+| Deal reaches Closed Won | `deal.created` | No — no quantity is sent |
+| Installation confirmed | `deal.closed_won` | Yes — `billable_quantity` is the installed watts |
+
+At Closed Won:
+
+```json
+{
+  "event_type": "deal.created",
+  "event_id": "8b1f0c5e-1d2a-4f7b-9c3e-2a6d5e8f9a10",
+  "occurred_at": "2026-12-03T14:22:00Z",
+  "deal": {
+    "partner_deal_id": "GB-10002",
+    "solcertain_lead_id": "<your lead id>",
+    "deal_name": "Jane Doe"
+  }
+}
+```
+
+At installation:
+
+```json
+{
+  "event_type": "deal.closed_won",
+  "event_id": "c2d94a7b-6e31-4b0a-8f52-7d19b3a4e6c8",
+  "occurred_at": "2027-01-20T16:00:00Z",
+  "deal": {
+    "partner_deal_id": "GB-10002",
+    "solcertain_lead_id": "<your lead id>",
+    "deal_name": "Jane Doe",
+    "billable_quantity": 8000,
+    "stage": "Closed Won",
+    "closed_won_at": "2026-12-03T14:22:00Z"
+  }
+}
+```
+
+* We treat an event as delivered only on HTTP 2xx with `"received": true`. Otherwise we retry with backoff,
+  sending the same `event_id` and body.
+* Your contract defines no cancellation event, so we do not send one; we report cancellations by email as above.
+* We will not use the unsigned fallback URL.
+
+## Test records — exclude from billing
+
+| Lead ID | Note |
 | --- | --- |
-| Integration owner | Irtiza Hassan — irtiza@greenbrilliance.com |
-| Option | API pull (REST, JSON over HTTPS) |
-| CRM name / version | SolarOS CRM 1.0 (in-house) |
+| `708fbf4b-58ff-4160-8a44-67da03673776` | Test lead |
+| `fbe82f95-342f-4cca-be4e-65cfd019ffaf` | Test deal `GB-10001`; it appears in the pull feed as installed |
+| `761e2834-f4d1-4242-b311-9c3a5f3fc2ef` | Test lead |
+
+Nothing has been invoiced or paid on these on our side. The same applies to any `TEST-GB-` lead.
+
+# API pull reference
 
 ## Authentication
 
@@ -96,7 +162,7 @@ Our field names match your spec exactly; no translation is needed.
 | `stage` | `stage` | Current state: `cancelled` if `cancelled_at` is set, otherwise `installed` if `installed_at` is set, otherwise `closed_won` |
 | `system_size_watts` | `system_size_watts` | Integer DC watts from the signed contract |
 | — | `installed_watts` | Integer DC watts actually installed; `null` until installation is confirmed. If corrected later, the deal reappears in `updated_since` results |
-| — | `solcertain_system_watts` | `installed_watts` once installed, otherwise the contracted size — the value to bill on |
+| — | `solcertain_system_watts` | The billable watts: `null` until installation is confirmed, then equal to `installed_watts` |
 | `contract_value_usd` | `contract_value_usd` | Signed contract value before financing fees |
 | `closed_at` | `closed_at` | Time the deal first entered Closed Won; never changes, even if the deal is later reopened |
 | `installed_at` | `installed_at` | `null` until installation is confirmed |
@@ -143,18 +209,6 @@ Responses:
 | 401 | error JSON | Missing or wrong secret |
 | 422 | error JSON listing the missing fields | Rejected — please fix and resend |
 
-## RevShare terms as configured in our CRM
-
-* Commission = **$0.10 × installed watts** (flat rate, no premium above the floor).
-* Eligible systems: **2,000 – 30,000 W** installed; outside that range we record $0.00 and flag the deal.
-* Billable when installation is confirmed (`installation_confirmed_at`); contract value is not used.
-* Cancellation window: **90 calendar days from `closed_at`** (US Eastern).
-* Reinstated cancellations become billable again; installed-watt corrections follow the installed size until
-  invoiced and are flagged as adjustments afterwards.
-* Monthly invoices are reconciled on `solcertain_lead_id` + installed watts. Payment is by ACH debit
-  (invoice on the 1st, pre-debit notice on the 25th, debit around the 28th) under the signed Partner Program
-  Agreement.
-
 ## Errors
 
 Errors return JSON in the form `{"error": {"code": "...", "message": "..."}, "requestId": "..."}`.
@@ -166,14 +220,3 @@ Errors return JSON in the form `{"error": {"code": "...", "message": "..."}, "re
 | 403 | The key is not permitted for this request |
 | 429 | Too many requests — please retry after a short pause (a nightly poll is far below the limit) |
 | 5xx | Temporary problem on our side — please retry with backoff |
-
-## Testing (spec §7)
-
-1. Confirm you can authenticate: the endpoint returns HTTP 200 with `{"data": [], "next_cursor": null}` until
-   test deals exist.
-2. POST 3–5 test leads to the inbound endpoint (first names prefixed `TEST-`). We will close and install test
-   deals against them.
-3. Poll the endpoint and confirm receipt, parsing and matching on your side.
-4. Tell us how you would like the test deals handled afterwards, and we will treat the integration as live.
-
-**Contact:** Irtiza Hassan — irtiza@greenbrilliance.com

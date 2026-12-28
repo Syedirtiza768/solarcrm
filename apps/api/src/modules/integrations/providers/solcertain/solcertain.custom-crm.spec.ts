@@ -10,22 +10,21 @@ const base: SolcertainPayload = {
 const installed: SolcertainPayload = { ...base, stage: 'installed', system_size_watts: 8000, installed_at: '2026-12-21T19:33:15Z' };
 
 describe('custom-CRM webhook body', () => {
-  it('sends closed_won in the partner envelope and field names', () => {
+  it('sends closed_won as a non-billable record with no quantity', () => {
     expect(toCustomCrmBody(base, 'evt-1')).toEqual({
-      event_type: 'deal.closed_won', event_id: 'evt-1', occurred_at: base.closed_at,
-      deal: {
-        partner_deal_id: 'GB-10001', solcertain_lead_id: 'fbe82f95', billable_quantity: 8200,
-        deal_name: 'Test Person', closed_won_at: base.closed_at, stage: 'Closed Won',
-      },
+      event_type: 'deal.created', event_id: 'evt-1', occurred_at: base.closed_at,
+      deal: { partner_deal_id: 'GB-10001', solcertain_lead_id: 'fbe82f95', deal_name: 'Test Person' },
     });
   });
 
-  it('sends installation as installation_confirmed with the installed watts', () => {
-    const b = toCustomCrmBody(installed, 'evt-2') as any;
-    expect(b.event_type).toBe('deal.installation_confirmed');
-    expect(b.occurred_at).toBe(installed.installed_at);
-    expect(b.deal.billable_quantity).toBe(8000);
-    expect(b.deal.stage).toBeUndefined();
+  it('sends installation as the billable closed_won with the installed watts', () => {
+    expect(toCustomCrmBody(installed, 'evt-2')).toEqual({
+      event_type: 'deal.closed_won', event_id: 'evt-2', occurred_at: installed.installed_at,
+      deal: {
+        partner_deal_id: 'GB-10001', solcertain_lead_id: 'fbe82f95', deal_name: 'Test Person',
+        billable_quantity: 8000, stage: 'Closed Won', closed_won_at: base.closed_at,
+      },
+    });
   });
 
   it('has no body for a cancellation', () => {
@@ -48,7 +47,7 @@ describe('delivery in custom-CRM format', () => {
     const r = await adapter.deliver(event(base), target, 'secret');
     expect(r.outcome).toBe('success');
     const init = fetchSpy.mock.calls[0][1] as any;
-    expect(JSON.parse(init.body).event_type).toBe('deal.closed_won');
+    expect(JSON.parse(init.body).event_type).toBe('deal.created');
     const ts = init.headers['X-VS-Timestamp'];
     expect(init.headers['X-VS-Signature']).toBe('sha256=' + createHmac('sha256', 'secret').update(`${ts}.${init.body}`).digest('hex'));
   });
